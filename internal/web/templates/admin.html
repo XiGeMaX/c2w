@@ -1,0 +1,244 @@
+{{define "content"}}
+<section class="admin-stage">
+  <header class="stage-heading stage-heading-wide">
+    <p class="stage-context">管理</p>
+    <h1>周期与访问</h1>
+  </header>
+
+  {{if .Notice}}<p class="notice" role="status">{{.Notice}}</p>{{end}}
+
+  <dl class="status-strip">
+    <div>
+      <dt>周期总数</dt>
+      <dd>{{.CycleCount}}</dd>
+    </div>
+    <div>
+      <dt>使用中</dt>
+      <dd>{{.ActiveCount}}</dd>
+    </div>
+    <div>
+      <dt>访问码累计使用</dt>
+      <dd>{{.TotalUses}}</dd>
+    </div>
+    <div>
+      <dt>访问码累计生成</dt>
+      <dd>{{.TotalGenerations}}</dd>
+    </div>
+  </dl>
+
+  <section class="admin-section admin-section-wide" aria-labelledby="publish-heading">
+    <header>
+      <h2 id="publish-heading">发布新周期</h2>
+      <p>粘贴 Sloop 分享链接。解析和发布都不会联网。</p>
+    </header>
+    <form method="post" action="/admin/schedule/preview" class="stack-form publish-intake">
+      <input type="hidden" name="_csrf" value="{{.CSRFToken}}">
+      <label class="field-label" for="share-input">分享链接</label>
+      <textarea
+        class="field-input share-input"
+        id="share-input"
+        name="share"
+        rows="4"
+        spellcheck="false"
+        required
+      ></textarea>
+      <button class="primary-button" type="submit">检查并设置访问码</button>
+    </form>
+  </section>
+
+  <section class="admin-section admin-section-wide" aria-labelledby="cycles-heading">
+    <header>
+      <h2 id="cycles-heading">已发布周期</h2>
+      <p>每个访问码只进入对应的一个周期。</p>
+    </header>
+
+    {{if .Cycles}}
+    <div class="cycle-toolbar">
+      <div class="cycle-filters" role="group" aria-label="筛选周期">
+        <button class="cycle-filter is-active" type="button" data-cycle-filter="all" aria-pressed="true">
+          全部 <span>{{.CycleCount}}</span>
+        </button>
+        <button class="cycle-filter" type="button" data-cycle-filter="active" aria-pressed="false">
+          使用中 <span>{{.ActiveCount}}</span>
+        </button>
+        <button class="cycle-filter" type="button" data-cycle-filter="disabled" aria-pressed="false">
+          已停用 <span>{{.DisabledCount}}</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="cycle-list">
+      {{range .Cycles}}
+      <article
+        class="cycle-item {{if not .Active}}is-disabled{{end}}"
+        data-cycle-state="{{if .Active}}active{{else}}disabled{{end}}"
+      >
+        <div class="cycle-summary-row">
+          <div class="cycle-main">
+            <div class="cycle-title-line">
+              <h3>{{.Title}}</h3>
+              <span class="cycle-status {{if .Active}}is-active{{else}}is-disabled{{end}}">
+                {{if .Active}}使用中{{else}}已停用{{end}}
+              </span>
+            </div>
+            <p class="cycle-kicker">周期 {{.RevisionNo}} · {{.Timezone}}</p>
+            <p class="cycle-meta">{{.PhaseCount}} 项 · 发布于 {{.PublishedAt}}</p>
+          </div>
+
+          <dl class="cycle-stats">
+            <div>
+              <dt>访问码</dt>
+              <dd>第 {{.CodeVersion}} 版</dd>
+            </div>
+            <div>
+              <dt>累计使用</dt>
+              <dd>{{.UseCount}} 次</dd>
+            </div>
+            <div>
+              <dt>累计生成</dt>
+              <dd>{{.GenerationCount}} 次</dd>
+            </div>
+            <div>
+              <dt>最近使用</dt>
+              <dd>{{.LastUsed}}</dd>
+            </div>
+          </dl>
+
+          <button
+            class="cycle-manage-trigger"
+            type="button"
+            data-cycle-toggle
+            aria-expanded="false"
+            aria-controls="cycle-control-{{.RevisionID}}"
+          >管理</button>
+        </div>
+
+          <div class="cycle-manage-panel" id="cycle-control-{{.RevisionID}}" hidden>
+            <div class="cycle-edit-grid">
+              <form method="post" action="/admin/cycles/{{.RevisionID}}/rename" class="stack-form">
+                <input type="hidden" name="_csrf" value="{{$.CSRFToken}}">
+                <label class="field-label" for="cycle-title-{{.RevisionID}}">周期名称</label>
+                <div class="inline-field">
+                  <input
+                    class="field-input"
+                    id="cycle-title-{{.RevisionID}}"
+                    name="title"
+                    value="{{.Title}}"
+                    minlength="1"
+                    maxlength="80"
+                    autocomplete="off"
+                    required
+                  >
+                  <button class="secondary-button" type="submit">保存名称</button>
+                </div>
+              </form>
+
+              <form method="post" action="/admin/cycles/{{.RevisionID}}/access-code" class="stack-form">
+                <input type="hidden" name="_csrf" value="{{$.CSRFToken}}">
+                <label class="field-label" for="cycle-code-{{.RevisionID}}">周期访问码</label>
+                <div class="inline-field">
+                  <input
+                    class="field-input"
+                    id="cycle-code-{{.RevisionID}}"
+                    name="access_code"
+                    minlength="6"
+                    maxlength="64"
+                    autocomplete="off"
+                    required
+                  >
+                  <button
+                    class="secondary-button"
+                    type="button"
+                    data-generate-code
+                    data-code-target="cycle-code-{{.RevisionID}}"
+                  >生成</button>
+                </div>
+                <button class="secondary-button" type="submit">保存访问码</button>
+              </form>
+            </div>
+
+            <div class="cycle-state-row">
+              <div>
+                <h4>{{if .Active}}停用周期{{else}}重新启用{{end}}</h4>
+                <p>
+                  {{if .Active}}停用后访问码立即暂停，该周期员工会话退出。{{else}}启用后原访问码恢复使用。{{end}}
+                </p>
+              </div>
+              <div class="cycle-state-actions">
+                <form method="post" action="/admin/cycles/{{.RevisionID}}/status">
+                  <input type="hidden" name="_csrf" value="{{$.CSRFToken}}">
+                  <input type="hidden" name="action" value="{{if .Active}}disable{{else}}enable{{end}}">
+                  <button class="{{if .Active}}secondary-button{{else}}primary-button{{end}}" type="submit">
+                    {{if .Active}}停用周期{{else}}重新启用{{end}}
+                  </button>
+                </form>
+                <form
+                  method="post"
+                  action="/admin/cycles/{{.RevisionID}}/delete"
+                  data-confirm-delete
+                  data-cycle-title="{{.Title}}"
+                >
+                  <input type="hidden" name="_csrf" value="{{$.CSRFToken}}">
+                  <button class="danger-button" type="submit">删除周期</button>
+                </form>
+              </div>
+            </div>
+          </div>
+      </article>
+      {{end}}
+    </div>
+    {{else}}
+    <div class="empty-state">
+      <p>还没有已发布周期。</p>
+    </div>
+    {{end}}
+  </section>
+
+  <section class="admin-section admin-section-wide" aria-labelledby="account-heading">
+    <header>
+      <h2 id="account-heading">管理员账户</h2>
+      <p>当前用户名：{{.AdminUsername}}</p>
+    </header>
+
+    <div class="account-grid">
+      <form method="post" action="/admin/username" class="stack-form">
+        <input type="hidden" name="_csrf" value="{{.CSRFToken}}">
+        <label class="field-label" for="admin-username">新用户名</label>
+        <input
+          class="field-input"
+          id="admin-username"
+          name="username"
+          type="text"
+          autocomplete="username"
+          autocapitalize="none"
+          spellcheck="false"
+          minlength="3"
+          maxlength="64"
+          required
+        >
+        <label class="field-label" for="username-current-password">当前密码</label>
+        <input
+          class="field-input"
+          id="username-current-password"
+          name="current_password"
+          type="password"
+          autocomplete="current-password"
+          required
+        >
+        <button class="secondary-button" type="submit">更新用户名</button>
+      </form>
+
+      <form method="post" action="/admin/password" class="stack-form">
+        <input type="hidden" name="_csrf" value="{{.CSRFToken}}">
+        <label class="field-label" for="current-password">当前密码</label>
+        <input class="field-input" id="current-password" name="current_password" type="password" autocomplete="current-password" required>
+        <label class="field-label" for="new-password">新密码</label>
+        <input class="field-input" id="new-password" name="new_password" type="password" minlength="12" autocomplete="new-password" required>
+        <label class="field-label" for="confirm-password">再次输入新密码</label>
+        <input class="field-input" id="confirm-password" name="confirm_password" type="password" minlength="12" autocomplete="new-password" required>
+        <button class="secondary-button" type="submit">修改密码</button>
+      </form>
+    </div>
+  </section>
+</section>
+{{end}}

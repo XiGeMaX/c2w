@@ -1,0 +1,32 @@
+{{define "content"}}
+<section class="access-stage">
+  <header class="stage-heading">
+    <p class="stage-context">本月班表</p>
+    <h1>输入访问码</h1>
+  </header>
+
+  {{if .Notice}}<p class="notice" role="status">{{.Notice}}</p>{{end}}
+  {{if .Error}}<p class="form-error" role="alert">{{.Error}}</p>{{end}}
+
+  <form class="auth-form" method="post" action="/access">
+    <input type="hidden" name="_csrf" value="{{.CSRFToken}}">
+    <label class="field-label" for="access-code">访问码</label>
+    <input
+      class="code-input"
+      id="access-code"
+      name="access_code"
+      type="password"
+      inputmode="text"
+      autocomplete="current-password"
+      autocapitalize="none"
+      spellcheck="false"
+      autofocus
+      required
+    >
+    <button class="primary-button" type="submit">进入</button>
+  </form>
+
+  <a class="management-entry quiet-button" href="/admin/login">管理入口</a>
+</section>
+{{end}}
+

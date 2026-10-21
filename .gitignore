@@ -1,0 +1,13 @@
+bin/
+data/
+coverage.out
+coverage.html
+*.test
+*.out
+.DS_Store
+.env
+.env.*
+!.env.example
+__pycache__/
+*.py[cod]
+

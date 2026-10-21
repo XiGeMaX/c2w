@@ -1,0 +1,38 @@
+{{define "content"}}
+<section class="access-stage access-stage-admin">
+  <header class="stage-heading">
+    <p class="stage-context">管理入口</p>
+    <h1>管理员登录</h1>
+  </header>
+
+  {{if .Notice}}<p class="notice" role="status">{{.Notice}}</p>{{end}}
+  {{if .Error}}<p class="form-error" role="alert">{{.Error}}</p>{{end}}
+
+  <form class="auth-form" method="post" action="/admin/login">
+    <input type="hidden" name="_csrf" value="{{.CSRFToken}}">
+    <label class="field-label" for="admin-username">用户名</label>
+    <input
+      class="code-input"
+      id="admin-username"
+      name="username"
+      type="text"
+      autocomplete="username"
+      autocapitalize="none"
+      spellcheck="false"
+      autofocus
+      required
+    >
+    <label class="field-label" for="admin-password">密码</label>
+    <input
+      class="code-input"
+      id="admin-password"
+      name="password"
+      type="password"
+      autocomplete="current-password"
+      required
+    >
+    <button class="primary-button" type="submit">登录</button>
+  </form>
+</section>
+{{end}}
+

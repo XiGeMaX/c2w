@@ -1,0 +1,96 @@
+{{define "content"}}
+<section
+  class="employee-stage"
+  id="employee-app"
+  data-has-schedule="{{.HasSchedule}}"
+  data-revision="{{.RevisionID}}"
+  data-revision-no="{{.RevisionNo}}"
+  data-month-title="{{.MonthTitle}}"
+>
+  <section class="anchor-panel" id="anchor-panel" aria-labelledby="anchor-title">
+    <header class="stage-heading stage-heading-wide">
+      <p class="stage-context">{{.CycleTitle}} · {{.MonthTitle}}</p>
+      <h1 id="anchor-title">定位我的班表</h1>
+    </header>
+
+    {{if not .HasSchedule}}
+    <div class="empty-state">
+      <p>管理员尚未发布班表。</p>
+      <a class="quiet-button" href="/access">返回</a>
+    </div>
+    {{else}}
+    <form id="anchor-form" class="anchor-form" novalidate>
+      <div class="anchor-rail">
+        <div class="anchor-stop" data-stop="date">
+          <span class="anchor-node" aria-hidden="true"></span>
+          <div class="anchor-field">
+            <label class="field-label" for="anchor-date">最近一次上班</label>
+            <input
+              class="field-input"
+              id="anchor-date"
+              name="anchor_date"
+              type="date"
+              max="{{.MaxDate}}"
+              required
+            >
+          </div>
+        </div>
+
+        <div class="anchor-stop" data-stop="post">
+          <span class="anchor-node" aria-hidden="true"></span>
+          <div class="anchor-field">
+            <div class="field-label-row">
+              <label class="field-label" for="anchor-post">当天岗位</label>
+              <span class="shift-chip" id="anchor-shift" aria-live="polite"></span>
+            </div>
+            <select class="field-input" id="anchor-post" name="post" required>
+              <option value="">选择岗位</option>
+              {{range .PostOptions}}
+              <option value="{{.Phase}}" data-post="{{.Post}}" data-label="{{.Label}}">{{.Post}}</option>
+              {{end}}
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <p class="form-error anchor-error" id="anchor-error" role="alert" hidden></p>
+      <button class="primary-button anchor-submit" id="anchor-submit" type="submit" disabled>
+        查看本月班表
+      </button>
+    </form>
+    {{end}}
+  </section>
+
+  <section class="schedule-panel" id="schedule-panel" aria-labelledby="schedule-title" hidden>
+    <header class="schedule-heading">
+      <div>
+        <p class="stage-context" id="preview-month">{{.MonthTitle}}</p>
+        <h1 id="schedule-title" tabindex="-1">本月班表</h1>
+      </div>
+      <button class="quiet-button" id="reanchor-button" type="button">重新定位</button>
+    </header>
+
+    <p class="anchor-summary" id="anchor-summary"></p>
+
+    <div class="calendar-shell" id="calendar-shell" aria-busy="true">
+      <div class="calendar-weekdays" aria-hidden="true">
+        <span>日</span><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span>
+      </div>
+      <div class="calendar-grid" id="calendar-grid"></div>
+    </div>
+
+    <p class="form-error" id="schedule-error" role="alert" tabindex="-1" hidden></p>
+
+    <form class="export-form" id="export-form" method="post" action="/app/export">
+      <input type="hidden" name="_csrf" value="{{.CSRFToken}}">
+      <input type="hidden" name="anchor_date" id="export-anchor-date">
+      <input type="hidden" name="post" id="export-post">
+      <div class="export-actions">
+        <button class="primary-button" id="copy-button" type="button">复制整行考勤</button>
+        <button class="secondary-button" id="export-button" type="submit">下载 Excel</button>
+      </div>
+    </form>
+  </section>
+</section>
+{{end}}
+

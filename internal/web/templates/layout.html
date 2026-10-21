@@ -1,0 +1,35 @@
+{{define "layout.html"}}
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#eef1ec">
+  <meta name="csrf-token" content="{{.CSRFToken}}">
+  <title>{{.Title}} · 值班考勤</title>
+  <link rel="stylesheet" href="/static/app.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body class="{{.BodyClass}}" data-page="{{.Page}}">
+  <a class="skip-link" href="#main">跳到主要内容</a>
+  <header class="site-header">
+    <a class="wordmark" href="{{if .IsAdmin}}/admin{{else if .LoggedIn}}/app{{else}}/{{end}}" aria-label="值班考勤">
+      <span class="wordmark-mark" aria-hidden="true">值</span>
+      <span>值班考勤</span>
+    </a>
+    {{if .LoggedIn}}
+    <form method="post" action="/logout" class="logout-form">
+      <input type="hidden" name="_csrf" value="{{.CSRFToken}}">
+      <button class="quiet-button" type="submit">退出</button>
+    </form>
+    {{end}}
+  </header>
+  <main id="main">
+    {{template "content" .}}
+  </main>
+  <div id="live-region" class="visually-hidden" aria-live="polite"></div>
+</body>
+</html>
+{{end}}
+

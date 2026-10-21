@@ -1,0 +1,104 @@
+{{define "content"}}
+<section class="admin-stage preview-stage">
+  <header class="stage-heading stage-heading-wide">
+    <p class="stage-context">发布新周期</p>
+    <h1>{{.Title}}</h1>
+    <p class="stage-meta">{{.Timezone}} · {{.PhaseCount}} 项 · 岗位取自班次备注</p>
+  </header>
+
+  {{if .Error}}<p class="form-error" role="alert">{{.Error}}</p>{{end}}
+
+  <div class="preview-note">
+    <p>备注会直接成为员工选择的岗位名称。发布后，这个访问码固定进入本周期。</p>
+  </div>
+
+  <form method="post" action="/admin/schedule/publish" class="publish-form">
+    <input type="hidden" name="_csrf" value="{{.CSRFToken}}">
+    <textarea name="share_token" hidden>{{.Token}}</textarea>
+
+    <div class="cycle-code-create">
+      <div>
+        <label class="field-label" for="cycle-access-code">周期访问码</label>
+        <p>可以自定义，也可以重新生成。</p>
+      </div>
+      <div class="inline-field">
+        <input
+          class="field-input"
+          id="cycle-access-code"
+          name="access_code"
+          value="{{.SuggestedAccessCode}}"
+          minlength="6"
+          maxlength="64"
+          autocomplete="off"
+          required
+        >
+        <button
+          class="secondary-button"
+          type="button"
+          data-generate-code
+          data-code-target="cycle-access-code"
+        >生成</button>
+      </div>
+    </div>
+
+    <div class="cycle-table-wrap">
+      <table class="cycle-table">
+        <thead>
+          <tr>
+            <th scope="col">位置</th>
+            <th scope="col">类型</th>
+            <th scope="col">原始班次</th>
+            <th scope="col">时间</th>
+            <th scope="col">Excel 班次</th>
+            <th scope="col">当天岗位</th>
+          </tr>
+        </thead>
+        <tbody>
+          {{range .Entries}}
+          <tr class="{{if .IsOff}}is-off{{end}}">
+            <td class="phase-cell">{{.Index}}</td>
+            <td>{{.KindLabel}}</td>
+            <td>{{.RawName}}</td>
+            <td class="time-cell">{{.StartTime}}–{{.EndTime}}<span>+{{.EndDayOffset}}</span></td>
+            {{if .IsOff}}
+            <td><span class="blank-value">留空</span></td>
+            <td><span class="blank-value">—</span></td>
+            {{else}}
+            <td>
+              <select class="table-select" name="export_{{.Index}}" required>
+                <option value="" {{if eq .SuggestedLabel ""}}selected{{end}}>选择</option>
+                <option value="24班" {{if eq .SuggestedLabel "24班"}}selected{{end}}>24班</option>
+                <option value="白班" {{if eq .SuggestedLabel "白班"}}selected{{end}}>白班</option>
+                <option value="夜班" {{if eq .SuggestedLabel "夜班"}}selected{{end}}>夜班</option>
+              </select>
+            </td>
+            <td>
+              {{if .PostFromNote}}
+              <input type="hidden" name="post_{{.Index}}" value="{{.PostText}}">
+              <span class="remark-value">{{.PostText}}</span>
+              <span class="remark-source">备注</span>
+              {{else}}
+              <input
+                class="table-input"
+                name="post_{{.Index}}"
+                value="{{.PostText}}"
+                maxlength="500"
+                placeholder="备注为空，请补充"
+                required
+              >
+              {{end}}
+            </td>
+            {{end}}
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+
+    <div class="preview-actions">
+      <a class="quiet-button" href="/admin">取消</a>
+      <button class="primary-button" type="submit">发布周期</button>
+    </div>
+  </form>
+</section>
+{{end}}
