@@ -8,20 +8,79 @@ import (
 	"github.com/zhenbo/duty-attendance/internal/domain"
 )
 
-// FindWorkPhase resolves a unique post label to its cycle phase.
-func FindWorkPhase(current domain.Schedule, postText string) (int, error) {
+// FindWorkPhases returns every cycle phase that uses the requested post label.
+func FindWorkPhases(current domain.Schedule, postText string) []int {
 	target := normalizeWhitespace(postText)
 	if target == "" {
-		return 0, errors.New("post is required")
+		return nil
 	}
 
+	phases := make([]int, 0, 1)
 	for _, entry := range current.Entries {
 		if entry.Kind == domain.ShiftWork && entry.PostText == target {
-			return entry.Phase, nil
+			phases = append(phases, entry.Phase)
 		}
 	}
 
-	return 0, errors.New("post does not belong to the active schedule")
+	return phases
+}
+
+// FindWorkPhase resolves a unique post label to its cycle phase.
+func FindWorkPhase(current domain.Schedule, postText string) (int, error) {
+	phases := FindWorkPhases(current, postText)
+	switch len(phases) {
+	case 0:
+		return 0, errors.New("post does not belong to the active schedule")
+	case 1:
+		return phases[0], nil
+	default:
+		return 0, errors.New("post identifies more than one cycle phase")
+	}
+}
+
+// ShiftOnDate returns the label for one candidate anchor phase on any date.
+func ShiftOnDate(
+	current domain.Schedule,
+	anchorDate time.Time,
+	anchorPhase int,
+	targetDate time.Time,
+) (domain.ExportLabel, error) {
+	if len(current.Entries) == 0 {
+		return domain.ExportBlank, errors.New("active schedule is empty")
+	}
+	if anchorPhase < 0 || anchorPhase >= len(current.Entries) {
+		return domain.ExportBlank, errors.New("anchor phase is outside the schedule")
+	}
+
+	location, err := time.LoadLocation(current.Timezone)
+	if err != nil {
+		return domain.ExportBlank, fmt.Errorf("loading schedule timezone: %w", err)
+	}
+
+	anchorLocal := time.Date(
+		anchorDate.Year(),
+		anchorDate.Month(),
+		anchorDate.Day(),
+		0,
+		0,
+		0,
+		0,
+		location,
+	)
+	targetLocal := time.Date(
+		targetDate.Year(),
+		targetDate.Month(),
+		targetDate.Day(),
+		0,
+		0,
+		0,
+		0,
+		location,
+	)
+	offset := civilDaysBetween(anchorLocal, targetLocal)
+	phase := positiveMod(anchorPhase+offset, len(current.Entries))
+
+	return current.Entries[phase].ExportLabel, nil
 }
 
 // CalculateCurrentMonth computes the complete current month for one phase.
@@ -54,12 +113,14 @@ func CalculateCurrentMonth(
 		location,
 	)
 	today := now.In(location)
-	if civilDate(anchorLocal).After(civilDate(today)) {
-		return domain.MonthAttendance{}, errors.New("anchor date must not be in the future")
-	}
 
 	first := time.Date(today.Year(), today.Month(), 1, 0, 0, 0, 0, location)
-	lastDay := time.Date(today.Year(), today.Month()+1, 0, 0, 0, 0, 0, location).Day()
+	lastDate := time.Date(today.Year(), today.Month()+1, 0, 0, 0, 0, 0, location)
+	if civilDate(anchorLocal).Before(civilDate(first)) ||
+		civilDate(anchorLocal).After(civilDate(lastDate)) {
+		return domain.MonthAttendance{}, errors.New("anchor date must be in the current month")
+	}
+	lastDay := lastDate.Day()
 
 	days := make([]domain.DayAttendance, 0, lastDay)
 	for day := 1; day <= lastDay; day++ {

@@ -1,9 +1,12 @@
 package web
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -15,17 +18,17 @@ import (
 
 type employeePageData struct {
 	pageData
-	RevisionID  int64
-	RevisionNo  int64
-	CycleTitle  string
-	MonthTitle  string
-	MaxDate     string
-	PostOptions []employeePostOption
-	HasSchedule bool
+	RevisionID     int64
+	RevisionNo     int64
+	CycleTitle     string
+	MonthTitle     string
+	TodayDate      string
+	PostOptions    []employeePostOption
+	ConfusingPosts []string
+	HasSchedule    bool
 }
 
 type employeePostOption struct {
-	Phase int
 	Post  string
 	Label string
 }
@@ -38,18 +41,59 @@ type previewRequest struct {
 
 type previewResponse struct {
 	RevisionID   int64        `json:"revisionId"`
-	Phase        int          `json:"phase"`
-	Year         int          `json:"year"`
-	Month        int          `json:"month"`
-	MonthTitle   string       `json:"monthTitle"`
-	FirstWeekday int          `json:"firstWeekday"`
-	Days         []previewDay `json:"days"`
-	CopyText     string       `json:"copyText"`
+	Phase        int          `json:"phase,omitempty"`
+	Year         int          `json:"year,omitempty"`
+	Month        int          `json:"month,omitempty"`
+	MonthTitle   string       `json:"monthTitle,omitempty"`
+	FirstWeekday int          `json:"firstWeekday,omitempty"`
+	Days         []previewDay `json:"days,omitempty"`
+	CopyText     string       `json:"copyText,omitempty"`
 }
 
 type previewDay struct {
 	Day   int    `json:"day"`
 	Label string `json:"label"`
+}
+
+const maximumExportEditsLength = 4096
+
+func applyAttendanceEdits(attendance *domain.MonthAttendance, raw string) error {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil
+	}
+	if len(raw) > maximumExportEditsLength {
+		return errors.New("edited attendance is too large")
+	}
+
+	var labels []any
+	if err := json.Unmarshal([]byte(raw), &labels); err != nil {
+		return fmt.Errorf("decoding edited attendance: %w", err)
+	}
+	if len(labels) != len(attendance.Days) {
+		return errors.New("edited attendance does not match the current month")
+	}
+
+	for index, value := range labels {
+		label, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("edited shift on day %d is not text", index+1)
+		}
+		switch label {
+		case "":
+			attendance.Days[index].Label = domain.ExportBlank
+		case string(domain.Export24):
+			attendance.Days[index].Label = domain.Export24
+		case string(domain.ExportDay):
+			attendance.Days[index].Label = domain.ExportDay
+		case string(domain.ExportNight):
+			attendance.Days[index].Label = domain.ExportNight
+		default:
+			return fmt.Errorf("unsupported edited shift on day %d", index+1)
+		}
+	}
+
+	return nil
 }
 
 func (s *Server) handleEmployeePage(w http.ResponseWriter, r *http.Request) {
@@ -86,17 +130,40 @@ func (s *Server) handleEmployeePage(w http.ResponseWriter, r *http.Request) {
 	data.RevisionNo = current.RevisionNo
 	data.CycleTitle = current.Title
 	data.MonthTitle = today.Format("2006年1月")
-	data.MaxDate = today.Format(time.DateOnly)
-	data.PostOptions = make([]employeePostOption, 0, len(current.Entries))
+	data.Title = data.MonthTitle + "考勤预览"
+	data.TodayDate = today.Format(time.DateOnly)
+	postLabels := make(map[string]map[domain.ExportLabel]struct{})
+	postCounts := make(map[string]int)
+	postOrder := make([]string, 0, len(current.Entries))
 	for _, entry := range current.Entries {
 		if entry.Kind != domain.ShiftWork {
 			continue
 		}
 
+		if _, exists := postLabels[entry.PostText]; !exists {
+			postLabels[entry.PostText] = make(map[domain.ExportLabel]struct{})
+			postOrder = append(postOrder, entry.PostText)
+		}
+		postLabels[entry.PostText][entry.ExportLabel] = struct{}{}
+		postCounts[entry.PostText]++
+	}
+	data.PostOptions = make([]employeePostOption, 0, len(postOrder))
+	data.ConfusingPosts = make([]string, 0)
+	for _, post := range postOrder {
+		// Posts used by more than one phase cannot identify a unique anchor.
+		if postCounts[post] != 1 {
+			data.ConfusingPosts = append(data.ConfusingPosts, post)
+			continue
+		}
+		label := "多个班次"
+		if labels := postLabels[post]; len(labels) == 1 {
+			for onlyLabel := range labels {
+				label = string(onlyLabel)
+			}
+		}
 		data.PostOptions = append(data.PostOptions, employeePostOption{
-			Phase: entry.Phase,
-			Post:  entry.PostText,
-			Label: string(entry.ExportLabel),
+			Post:  post,
+			Label: label,
 		})
 	}
 
@@ -132,7 +199,7 @@ func (s *Server) handlePreview(w http.ResponseWriter, r *http.Request) {
 
 	phase, err := schedule.FindWorkPhase(current, request.Post)
 	if err != nil {
-		writeJSONError(w, http.StatusUnprocessableEntity, "岗位不属于当前班表")
+		writeJSONError(w, http.StatusUnprocessableEntity, "该岗位无法唯一定位，请重新选择")
 		return
 	}
 
@@ -191,10 +258,20 @@ func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	phase, err := schedule.FindWorkPhase(current, r.FormValue("post"))
-	if err != nil {
-		s.renderError(w, r, http.StatusUnprocessableEntity, "岗位不属于当前班表")
-		return
+	phaseValue := strings.TrimSpace(r.FormValue("phase"))
+	var phase int
+	if phaseValue == "" {
+		phase, err = schedule.FindWorkPhase(current, r.FormValue("post"))
+		if err != nil {
+			s.renderError(w, r, http.StatusUnprocessableEntity, "岗位不属于当前班表")
+			return
+		}
+	} else {
+		phase, err = strconv.Atoi(phaseValue)
+		if err != nil || phase < 0 || phase >= len(current.Entries) {
+			s.renderError(w, r, http.StatusUnprocessableEntity, "锚点位置不正确，请重新定位")
+			return
+		}
 	}
 
 	anchorDate, err := schedule.ParseAnchorDate(r.FormValue("anchor_date"), current.Timezone)
@@ -206,6 +283,10 @@ func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
 	attendance, err := schedule.CalculateCurrentMonth(current, anchorDate, phase, s.now())
 	if err != nil {
 		s.renderError(w, r, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	if err := applyAttendanceEdits(&attendance, r.FormValue("edits")); err != nil {
+		s.renderError(w, r, http.StatusUnprocessableEntity, "编辑后的班次格式不正确，请刷新后重试")
 		return
 	}
 

@@ -7,12 +7,18 @@ import (
 	"unicode/utf8"
 )
 
+const (
+	// MinimumUsernameLength is the minimum accepted administrator username length.
+	MinimumUsernameLength = 2
+	maximumUsernameLength = 64
+)
+
 // NormalizeUsername validates and canonicalizes an administrator username.
 func NormalizeUsername(value string) (string, error) {
 	username := strings.ToLower(strings.TrimSpace(value))
 	length := utf8.RuneCountInString(username)
-	if length < 3 || length > 64 {
-		return "", errors.New("username must contain between 3 and 64 characters")
+	if length < MinimumUsernameLength || length > maximumUsernameLength {
+		return "", errors.New("username must contain between 2 and 64 characters")
 	}
 	for _, character := range username {
 		if unicode.IsSpace(character) || unicode.IsControl(character) {

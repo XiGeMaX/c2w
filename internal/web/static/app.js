@@ -5,6 +5,62 @@
   const csrf = document.querySelector('meta[name="csrf-token"]')?.content || "";
   const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   const liveRegion = document.getElementById("live-region");
+  const supportsWebAnimations = typeof Element.prototype.animate === "function";
+
+  function animateIn(
+    element,
+    { distance = 12, scale = 0.992, duration = 440, delay = 0 } = {},
+  ) {
+    if (!element || !supportsWebAnimations) return;
+    element.getAnimations().forEach((animation) => {
+      if (animation.id === "ui-enter") animation.cancel();
+    });
+
+    if (reduceMotion) {
+      const fade = element.animate(
+        [{ opacity: 0 }, { opacity: 1 }],
+        { duration: 160, delay, easing: "ease-out", fill: "backwards" },
+      );
+      fade.id = "ui-enter";
+      return;
+    }
+
+    const animation = element.animate(
+      [
+        {
+          opacity: 0,
+          transform: `translate3d(0, ${distance}px, 0) scale(${scale})`,
+        },
+        {
+          opacity: 1,
+          transform: "translate3d(0, 0, 0) scale(1)",
+        },
+      ],
+      {
+        duration,
+        delay,
+        easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+        fill: "backwards",
+      },
+    );
+    animation.id = "ui-enter";
+  }
+
+  function pulse(element) {
+    if (!element || !supportsWebAnimations || reduceMotion) return;
+    const animation = element.animate(
+      [
+        { transform: "scale(1)" },
+        { transform: "scale(0.985)" },
+        { transform: "scale(1)" },
+      ],
+      {
+        duration: 280,
+        easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+      },
+    );
+    animation.id = "ui-pulse";
+  }
 
   function announce(message) {
     if (!liveRegion) return;
@@ -106,11 +162,15 @@
 
     const key = "dutyAttendanceAnchorV1";
     const revisionId = Number(app.dataset.revision);
+    const monthTitle = app.dataset.monthTitle || "";
     const anchorPanel = document.getElementById("anchor-panel");
     const schedulePanel = document.getElementById("schedule-panel");
     const anchorForm = document.getElementById("anchor-form");
     const dateInput = document.getElementById("anchor-date");
+    const dateWheel = document.getElementById("anchor-date-wheel");
+    const todayButton = document.getElementById("anchor-today");
     const postSelect = document.getElementById("anchor-post");
+    const postWheel = document.getElementById("anchor-post-wheel");
     const submitButton = document.getElementById("anchor-submit");
     const shiftChip = document.getElementById("anchor-shift");
     const anchorError = document.getElementById("anchor-error");
@@ -118,22 +178,38 @@
     const calendar = document.getElementById("calendar-grid");
     const calendarShell = document.getElementById("calendar-shell");
     const anchorSummary = document.getElementById("anchor-summary");
-    const previewMonth = document.getElementById("preview-month");
+    const workHoursTotal = document.getElementById("work-hours-total");
+    const workHoursDayCount = document.getElementById("work-hours-day-count");
+    const workHoursNightCount = document.getElementById("work-hours-night-count");
+    const workHours24Count = document.getElementById("work-hours-24-count");
     const reanchorButton = document.getElementById("reanchor-button");
+    const editScheduleButton = document.getElementById("edit-schedule-button");
+    const cancelEditButton = document.getElementById("cancel-edit-button");
+    const shiftPicker = document.getElementById("calendar-shift-picker");
+    const shiftPickerTitle = document.getElementById("calendar-shift-picker-title");
+    const shiftOptions = shiftPicker?.querySelectorAll("[data-edit-label]") || [];
     const exportForm = document.getElementById("export-form");
     const exportDate = document.getElementById("export-anchor-date");
-    const exportPost = document.getElementById("export-post");
+    const exportPhase = document.getElementById("export-phase");
+    const exportEdits = document.getElementById("export-edits");
     const copyButton = document.getElementById("copy-button");
     const exportButton = document.getElementById("export-button");
     const scheduleTitle = document.getElementById("schedule-title");
     let currentAttendance = null;
+    let currentEditStorageKey = "";
+    let editSnapshot = null;
+    let selectedEditDay = 0;
+    let isEditingSchedule = false;
 
     if (
       !anchorPanel ||
       !schedulePanel ||
       !anchorForm ||
       !dateInput ||
+      !dateWheel ||
+      !todayButton ||
       !postSelect ||
+      !postWheel ||
       !submitButton ||
       !shiftChip ||
       !anchorError ||
@@ -141,11 +217,19 @@
       !calendar ||
       !calendarShell ||
       !anchorSummary ||
-      !previewMonth ||
+      !workHoursTotal ||
+      !workHoursDayCount ||
+      !workHoursNightCount ||
+      !workHours24Count ||
       !reanchorButton ||
+      !editScheduleButton ||
+      !cancelEditButton ||
+      !shiftPicker ||
+      !shiftPickerTitle ||
       !exportForm ||
       !exportDate ||
-      !exportPost ||
+      !exportPhase ||
+      !exportEdits ||
       !copyButton ||
       !exportButton ||
       !scheduleTitle
@@ -174,7 +258,11 @@
 
     function updateAnchorState() {
       const hasDate = Boolean(dateInput.value);
-      const hasPost = Boolean(postSelect.value && selectedPost());
+      const hasPost = Boolean(
+        postSelect.value &&
+          selectedPost() &&
+          postSelect.dataset.confirmed === "true",
+      );
       submitButton.disabled = !(hasDate && hasPost);
 
       anchorForm
@@ -187,19 +275,27 @@
       updateShiftChip();
     }
 
-    function showAnchorPanel() {
+    function showAnchorPanel(shouldAnimate = true) {
       schedulePanel.hidden = true;
-      schedulePanel.classList.remove("is-visible");
       anchorPanel.hidden = false;
-      dateInput.focus({ preventScroll: true });
+      if (shouldAnimate) {
+        animateIn(anchorPanel, { distance: 10, duration: 400 });
+        window.scrollTo({
+          top: 0,
+          behavior: reduceMotion ? "auto" : "smooth",
+        });
+        dateWheel.focus({ preventScroll: true });
+      }
       updateAnchorState();
     }
 
     function showSchedulePanel() {
       anchorPanel.hidden = true;
       schedulePanel.hidden = false;
-      requestAnimationFrame(() => {
-        schedulePanel.classList.add("is-visible");
+      animateIn(schedulePanel, { distance: 18, duration: 520 });
+      window.scrollTo({
+        top: 0,
+        behavior: reduceMotion ? "auto" : "smooth",
       });
     }
 
@@ -211,6 +307,7 @@
       }
       element.hidden = false;
       element.textContent = message;
+      animateIn(element, { distance: 6, scale: 1, duration: 260 });
     }
 
     function shiftClass(label) {
@@ -226,13 +323,588 @@
       }
     }
 
+    const civilDay = 24 * 60 * 60 * 1000;
+    const wheelItemHeight = 42;
+    const weekdayNames = [
+      "周日",
+      "周一",
+      "周二",
+      "周三",
+      "周四",
+      "周五",
+      "周六",
+    ];
+    const relativeDates = new Map([
+      [-2, "前天"],
+      [-1, "昨天"],
+      [0, "今天"],
+      [1, "明天"],
+      [2, "后天"],
+    ]);
+
+    function parseDateValue(value) {
+      const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value || "");
+      if (!match) return null;
+
+      const year = Number(match[1]);
+      const month = Number(match[2]);
+      const day = Number(match[3]);
+      const date = new Date(Date.UTC(year, month - 1, day));
+      if (
+        date.getUTCFullYear() !== year ||
+        date.getUTCMonth() + 1 !== month ||
+        date.getUTCDate() !== day
+      ) {
+        return null;
+      }
+
+      return date;
+    }
+
+    function formatDateValue(date) {
+      const year = date.getUTCFullYear();
+      const month = String(date.getUTCMonth() + 1).padStart(2, "0");
+      const day = String(date.getUTCDate()).padStart(2, "0");
+      return `${year}-${month}-${day}`;
+    }
+
+    function addDays(date, amount) {
+      return new Date(date.getTime() + amount * civilDay);
+    }
+
+    function dateLabel(date, today) {
+      const offset = Math.round((date.getTime() - today.getTime()) / civilDay);
+      const relative =
+        relativeDates.get(offset) || weekdayNames[date.getUTCDay()];
+      const calendar = `${date.getUTCMonth() + 1}月${date.getUTCDate()}日 ${
+        weekdayNames[date.getUTCDay()]
+      }`;
+
+      return {
+        relative,
+        calendar,
+        accessible: `${relative}，${calendar}`,
+      };
+    }
+
+    const todayDate =
+      parseDateValue(dateWheel.dataset.today) ||
+      parseDateValue(dateInput.value) ||
+      new Date(Date.UTC(new Date().getFullYear(), new Date().getMonth(), 1));
+    const monthStart = new Date(
+      Date.UTC(todayDate.getUTCFullYear(), todayDate.getUTCMonth(), 1),
+    );
+    const monthEnd = new Date(
+      Date.UTC(todayDate.getUTCFullYear(), todayDate.getUTCMonth() + 1, 0),
+    );
+    const monthDayCount = monthEnd.getUTCDate();
+    let selectedDate = parseDateValue(dateInput.value) || todayDate;
+
+    function isInCurrentMonth(date) {
+      return (
+        date &&
+        date.getTime() >= monthStart.getTime() &&
+        date.getTime() <= monthEnd.getTime()
+      );
+    }
+
+    function clampToCurrentMonth(date) {
+      if (date.getTime() < monthStart.getTime()) return monthStart;
+      if (date.getTime() > monthEnd.getTime()) return monthEnd;
+      return date;
+    }
+
+    function syncDateWheelSelection() {
+      const value = formatDateValue(selectedDate);
+      dateInput.value = value;
+      let activeOption = null;
+
+      dateWheel.querySelectorAll("[data-date]").forEach((option) => {
+        const selected = option.dataset.date === value;
+        option.classList.toggle("is-selected", selected);
+        option.setAttribute("aria-selected", String(selected));
+        if (selected) activeOption = option;
+      });
+
+      if (activeOption) {
+        dateWheel.setAttribute("aria-activedescendant", activeOption.id);
+      } else {
+        dateWheel.removeAttribute("aria-activedescendant");
+      }
+      dateWheel.setAttribute(
+        "aria-valuetext",
+        dateLabel(selectedDate, todayDate).accessible,
+      );
+      updateAnchorState();
+    }
+
+    function renderDateWheel() {
+      const fragment = document.createDocumentFragment();
+      dateWheel.setAttribute(
+        "aria-label",
+        `${todayDate.getUTCFullYear()}年${todayDate.getUTCMonth() + 1}月上班日期`,
+      );
+
+      for (let index = 0; index < monthDayCount; index += 1) {
+        const date = addDays(monthStart, index);
+        const value = formatDateValue(date);
+        const labels = dateLabel(date, todayDate);
+        const option = document.createElement("div");
+        const relative = document.createElement("span");
+        const calendar = document.createElement("span");
+
+        option.className = "date-wheel-option";
+        option.id = `anchor-date-option-${value}`;
+        option.dataset.date = value;
+        option.setAttribute("role", "option");
+        option.setAttribute("aria-selected", "false");
+
+        relative.className = "date-wheel-relative";
+        relative.textContent = labels.relative;
+        calendar.className = "date-wheel-calendar";
+        calendar.textContent = labels.calendar;
+        option.append(relative, calendar);
+        fragment.append(option);
+      }
+
+      dateWheel.replaceChildren(fragment);
+      syncDateWheelSelection();
+    }
+
+    function scrollDateWheelToSelection(behavior = "auto") {
+      const index = Math.round(
+        (selectedDate.getTime() - monthStart.getTime()) / civilDay,
+      );
+      const top = index * wheelItemHeight;
+      if (behavior === "smooth" && !reduceMotion) {
+        dateWheel.scrollTo({ top, behavior: "smooth" });
+      } else {
+        dateWheel.scrollTop = top;
+      }
+    }
+
+    function setWheelDate(date, behavior = "auto") {
+      if (!(date instanceof Date) || Number.isNaN(date.getTime())) return;
+      selectedDate = clampToCurrentMonth(date);
+      syncDateWheelSelection();
+      scrollDateWheelToSelection(behavior);
+    }
+
+    dateWheel.addEventListener("scroll", () => {
+      const index = Math.max(
+        0,
+        Math.min(
+          monthDayCount - 1,
+          Math.round(dateWheel.scrollTop / wheelItemHeight),
+        ),
+      );
+      const nextDate = addDays(monthStart, index);
+      if (formatDateValue(nextDate) !== formatDateValue(selectedDate)) {
+        selectedDate = nextDate;
+        syncDateWheelSelection();
+      }
+    });
+    dateWheel.addEventListener(
+      "wheel",
+      (event) => {
+        const maxScroll =
+          dateWheel.scrollHeight - dateWheel.clientHeight;
+        const atStart = dateWheel.scrollTop <= 0 && event.deltaY < 0;
+        const atEnd =
+          dateWheel.scrollTop >= maxScroll - 1 && event.deltaY > 0;
+        if (atStart || atEnd) event.preventDefault();
+      },
+      { passive: false },
+    );
+
+    dateWheel.addEventListener("click", (event) => {
+      const option = event.target.closest("[data-date]");
+      if (!option) return;
+
+      const date = parseDateValue(option.dataset.date);
+      if (date) setWheelDate(date, "smooth");
+    });
+    todayButton.addEventListener("click", () => {
+      setWheelDate(todayDate, "smooth");
+      dateWheel.focus({ preventScroll: true });
+      announce("已回到今天");
+    });
+    dateWheel.addEventListener("keydown", (event) => {
+      let amount = 0;
+      switch (event.key) {
+        case "ArrowUp":
+          amount = -1;
+          break;
+        case "ArrowDown":
+          amount = 1;
+          break;
+        case "PageUp":
+          amount = -7;
+          break;
+        case "PageDown":
+          amount = 7;
+          break;
+        case "Home":
+          setWheelDate(todayDate);
+          event.preventDefault();
+          return;
+        case "End":
+          setWheelDate(monthEnd);
+          event.preventDefault();
+          return;
+        default:
+          return;
+      }
+
+      event.preventDefault();
+      setWheelDate(addDays(selectedDate, amount));
+    });
+
+    if (!isInCurrentMonth(selectedDate)) selectedDate = todayDate;
+    renderDateWheel();
+    scrollDateWheelToSelection();
+
+    const postItems = Array.from(postSelect.options)
+      .filter((option) => option.value && option.dataset.post)
+      .map((option) => ({
+        value: option.value,
+        post: option.dataset.post,
+        label: option.dataset.label || "",
+      }));
+    const postLoopCount = postItems.length <= 1 ? 1 : 9;
+    const postCenterLoop = Math.floor(postLoopCount / 2);
+    let selectedPostIndex = Math.max(
+      0,
+      postItems.findIndex((item) => item.value === postSelect.value),
+    );
+    let postConfirmed = false;
+    let postWheelTimer = 0;
+    let ignorePostScrollUntil = 0;
+    let lastCenteredPostPosition = -1;
+
+    function wrappedPostIndex(index) {
+      return ((index % postItems.length) + postItems.length) % postItems.length;
+    }
+
+    function centeredPostPosition() {
+      return Math.max(
+        0,
+        Math.min(
+          postItems.length * postLoopCount - 1,
+          Math.round(postWheel.scrollTop / wheelItemHeight),
+        ),
+      );
+    }
+
+    function syncPostWheelSelection() {
+      if (postItems.length === 0) return;
+      const selected = postItems[selectedPostIndex];
+      const centeredPosition = centeredPostPosition();
+      lastCenteredPostPosition = centeredPosition;
+      let activeOption = null;
+
+      if (postConfirmed) {
+        postSelect.value = selected.value;
+        postSelect.dataset.confirmed = "true";
+      } else {
+        postSelect.value = "";
+        postSelect.dataset.confirmed = "false";
+      }
+
+      postWheel.querySelectorAll("[data-post-index]").forEach((option) => {
+        const position =
+          Number(option.dataset.postCopy) * postItems.length +
+          Number(option.dataset.postIndex);
+        const isSelected = position === centeredPosition;
+        option.classList.toggle("is-selected", isSelected);
+        option.setAttribute("aria-selected", String(isSelected));
+        if (isSelected) activeOption = option;
+      });
+
+      if (activeOption) {
+        postWheel.setAttribute("aria-activedescendant", activeOption.id);
+      } else {
+        postWheel.removeAttribute("aria-activedescendant");
+      }
+      postWheel.setAttribute(
+        "aria-valuetext",
+        `${selected.post}，${selected.label}`,
+      );
+      updateAnchorState();
+    }
+
+    function renderPostWheel() {
+      if (postItems.length === 0) return;
+      const fragment = document.createDocumentFragment();
+
+      for (let copy = 0; copy < postLoopCount; copy += 1) {
+        postItems.forEach((item, index) => {
+          const option = document.createElement("div");
+          const name = document.createElement("span");
+          const shift = document.createElement("span");
+
+          option.className = "post-wheel-option";
+          option.id = `anchor-post-option-${copy}-${index}`;
+          option.dataset.postIndex = String(index);
+          option.dataset.postCopy = String(copy);
+          option.setAttribute("role", "option");
+          option.setAttribute("aria-selected", "false");
+
+          name.className = "post-wheel-name";
+          name.textContent = item.post;
+          shift.className = `post-wheel-shift ${shiftClass(item.label)}`;
+          shift.textContent = item.label;
+          option.append(name, shift);
+          fragment.append(option);
+        });
+      }
+
+      postWheel.replaceChildren(fragment);
+      syncPostWheelSelection();
+    }
+
+    function scrollPostWheelTo(index, behavior = "auto") {
+      const target = (postCenterLoop * postItems.length + index) * wheelItemHeight;
+      if (behavior === "smooth" && !reduceMotion) {
+        postWheel.scrollTo({ top: target, behavior: "smooth" });
+        return;
+      }
+      postWheel.scrollTop = target;
+    }
+
+    function setPostIndex(index, behavior = "auto", confirm = true) {
+      if (postItems.length === 0) return;
+      selectedPostIndex = wrappedPostIndex(index);
+      if (confirm) postConfirmed = true;
+      scrollPostWheelTo(selectedPostIndex, behavior);
+      syncPostWheelSelection();
+    }
+
+    function settlePostWheel() {
+      window.clearTimeout(postWheelTimer);
+      postWheelTimer = window.setTimeout(() => {
+        ignorePostScrollUntil = performance.now() + 50;
+        const target =
+          (postCenterLoop * postItems.length + selectedPostIndex) *
+          wheelItemHeight;
+        postWheel.scrollTop = target;
+      }, 150);
+    }
+
+    postWheel.addEventListener("scroll", () => {
+      if (
+        postItems.length === 0 ||
+        performance.now() < ignorePostScrollUntil
+      ) {
+        return;
+      }
+
+      const nextCenteredPosition = centeredPostPosition();
+      const rawIndex = nextCenteredPosition;
+      const nextIndex = wrappedPostIndex(rawIndex);
+      if (
+        !postConfirmed ||
+        nextIndex !== selectedPostIndex ||
+        nextCenteredPosition !== lastCenteredPostPosition
+      ) {
+        selectedPostIndex = nextIndex;
+        postConfirmed = true;
+        setError(anchorError, "");
+        syncPostWheelSelection();
+      }
+      settlePostWheel();
+    });
+    postWheel.addEventListener("click", (event) => {
+      const option = event.target.closest("[data-post-index]");
+      if (!option) return;
+      setPostIndex(Number(option.dataset.postIndex), "smooth");
+    });
+    postWheel.addEventListener("keydown", (event) => {
+      let amount = 0;
+      switch (event.key) {
+        case "ArrowUp":
+          amount = -1;
+          break;
+        case "ArrowDown":
+          amount = 1;
+          break;
+        case "PageUp":
+          amount = -5;
+          break;
+        case "PageDown":
+          amount = 5;
+          break;
+        case "Home":
+          setPostIndex(0);
+          event.preventDefault();
+          return;
+        case "End":
+          setPostIndex(postItems.length - 1);
+          event.preventDefault();
+          return;
+        default:
+          return;
+      }
+
+      event.preventDefault();
+      setPostIndex(selectedPostIndex + amount);
+    });
+
+    function setPostWheelValue(value) {
+      const index = postItems.findIndex((item) => item.value === value);
+      if (index < 0) return false;
+      setPostIndex(index);
+      return true;
+    }
+
+    function resetPostWheel() {
+      selectedPostIndex = 0;
+      postConfirmed = false;
+      if (postItems.length > 0) {
+        ignorePostScrollUntil = performance.now() + 50;
+        scrollPostWheelTo(0);
+        syncPostWheelSelection();
+      }
+    }
+
+    renderPostWheel();
+    ignorePostScrollUntil = performance.now() + 50;
+    scrollPostWheelTo(selectedPostIndex);
+    syncPostWheelSelection();
+
+    function normalizedEditLabel(value) {
+      switch (value) {
+        case "24班":
+        case "白班":
+        case "夜班":
+          return value;
+        case "":
+        case "休息":
+          return "";
+        default:
+          return null;
+      }
+    }
+
+    function attendanceLabels(data = currentAttendance) {
+      return data?.days?.map((day) => day.label || "") || [];
+    }
+
+    function syncAttendanceCopy(data = currentAttendance) {
+      if (!data) return;
+      data.copyText = attendanceLabels(data).join("\t");
+    }
+
+    function syncWorkHours(data = currentAttendance) {
+      let dayCount = 0;
+      let nightCount = 0;
+      let shift24Count = 0;
+
+      for (const day of data?.days || []) {
+        switch (day.label) {
+          case "24班":
+            shift24Count += 1;
+            break;
+          case "白班":
+            dayCount += 1;
+            break;
+          case "夜班":
+            nightCount += 1;
+            break;
+          default:
+            break;
+        }
+      }
+
+      workHoursTotal.textContent = String(
+        (dayCount + nightCount) * 12 + shift24Count * 24,
+      );
+      workHoursDayCount.textContent = String(dayCount);
+      workHoursNightCount.textContent = String(nightCount);
+      workHours24Count.textContent = String(shift24Count);
+    }
+
+    function syncExportEdits(data = currentAttendance) {
+      exportEdits.value = data ? JSON.stringify(attendanceLabels(data)) : "";
+    }
+
+    function editStorageKey(data, anchor) {
+      if (!data?.year || !data?.month || !data?.phase && data?.phase !== 0) {
+        return "";
+      }
+      return [
+        "dutyAttendanceEditsV1",
+        revisionId,
+        `${data.year}-${String(data.month).padStart(2, "0")}`,
+        `phase-${data.phase}`,
+        anchor.anchorDate,
+      ].join(":");
+    }
+
+    function loadStoredEdits(data, anchor) {
+      const storageKey = editStorageKey(data, anchor);
+      if (!storageKey) return;
+      currentEditStorageKey = storageKey;
+
+      try {
+        const raw = window.localStorage.getItem(storageKey);
+        if (!raw) return;
+        const labels = JSON.parse(raw);
+        if (
+          !Array.isArray(labels) ||
+          labels.length !== data.days.length ||
+          labels.some((label) => normalizedEditLabel(label) === null)
+        ) {
+          window.localStorage.removeItem(storageKey);
+          return;
+        }
+        data.days.forEach((day, index) => {
+          day.label = normalizedEditLabel(labels[index]);
+        });
+      } catch {
+        // Invalid or inaccessible browser storage falls back to the calculated month.
+      }
+    }
+
+    function saveCurrentEdits() {
+      if (!currentEditStorageKey || !currentAttendance) return;
+      try {
+        window.localStorage.setItem(
+          currentEditStorageKey,
+          JSON.stringify(attendanceLabels()),
+        );
+      } catch {
+        // Export still uses the edits for the current page session.
+      }
+    }
+
+    function removeCurrentEdits() {
+      if (!currentEditStorageKey) return;
+      try {
+        window.localStorage.removeItem(currentEditStorageKey);
+      } catch {
+        // Storage can be unavailable in private browsing modes.
+      }
+    }
+
     function monthDayLabel(day, label) {
-      return `${previewMonth.textContent}${day}日，${label || "休息"}`;
+      return `${monthTitle}${day}日，${label || "休息"}`;
     }
 
     function formatAnchorSummary(anchorDate, post) {
       const [, month, day] = anchorDate.split("-").map(Number);
       return `${month}月${day}日 · ${post}`;
+    }
+
+    function renderCalendarSkeleton() {
+      calendar.replaceChildren();
+      for (let index = 0; index < 35; index += 1) {
+        const placeholder = document.createElement("div");
+        placeholder.className = "calendar-placeholder";
+        placeholder.style.setProperty("--cell-index", index);
+        placeholder.setAttribute("aria-hidden", "true");
+        calendar.append(placeholder);
+      }
     }
 
     function renderCalendar(data) {
@@ -241,6 +913,7 @@
       for (let index = 0; index < data.firstWeekday; index += 1) {
         const placeholder = document.createElement("div");
         placeholder.className = "calendar-placeholder";
+        placeholder.style.setProperty("--cell-index", index);
         placeholder.setAttribute("aria-hidden", "true");
         calendar.append(placeholder);
       }
@@ -249,9 +922,12 @@
       const isCurrentMonth =
         now.getFullYear() === data.year && now.getMonth() + 1 === data.month;
 
-      for (const item of data.days) {
+      for (const [index, item] of data.days.entries()) {
         const cell = document.createElement("div");
         cell.className = `calendar-cell ${shiftClass(item.label)}`;
+        cell.style.setProperty("--cell-index", data.firstWeekday + index);
+        cell.dataset.day = String(item.day);
+        cell.tabIndex = -1;
         if (isCurrentMonth && now.getDate() === item.day) {
           cell.classList.add("is-today");
         }
@@ -272,13 +948,162 @@
       calendarShell.setAttribute("aria-busy", "false");
     }
 
+    function calendarCell(day) {
+      return calendar.querySelector(`[data-day="${day}"]`);
+    }
+
+    function updateCalendarCell(day) {
+      const cell = calendarCell(day.day);
+      if (!cell) return;
+      cell.classList.remove("is-24", "is-day", "is-night", "is-rest");
+      cell.classList.add(shiftClass(day.label));
+      cell.setAttribute(
+        "aria-label",
+        monthDayLabel(day.day, day.label) + (isEditingSchedule ? "，轻点编辑" : ""),
+      );
+      const mark = cell.querySelector(".shift-mark");
+      if (mark) mark.textContent = day.label || "休";
+    }
+
+    function setEditingCells(editing) {
+      calendar.querySelectorAll(".calendar-cell").forEach((cell) => {
+        cell.classList.toggle("is-editable", editing);
+        cell.setAttribute("role", editing ? "button" : "gridcell");
+        cell.tabIndex = editing ? 0 : -1;
+        const day = Number(cell.dataset.day);
+        const item = currentAttendance?.days?.find((entry) => entry.day === day);
+        if (item) {
+          cell.setAttribute(
+            "aria-label",
+            monthDayLabel(item.day, item.label) + (editing ? "，轻点编辑" : ""),
+          );
+        }
+      });
+    }
+
+    function closeShiftPicker() {
+      shiftPicker.hidden = true;
+      selectedEditDay = 0;
+      calendar
+        .querySelectorAll(".calendar-cell.is-selected-for-edit")
+        .forEach((cell) => cell.classList.remove("is-selected-for-edit"));
+    }
+
+    function syncShiftPickerOptions() {
+      const item = currentAttendance?.days?.find(
+        (day) => day.day === selectedEditDay,
+      );
+      if (!item) return;
+
+      shiftPickerTitle.textContent = `${currentAttendance.month}月${item.day}日`;
+      shiftOptions.forEach((option) => {
+        const selected = normalizedEditLabel(option.dataset.editLabel) === item.label;
+        option.classList.toggle("is-selected", selected);
+        option.setAttribute("aria-pressed", String(selected));
+      });
+    }
+
+    function openShiftPicker(day) {
+      if (!isEditingSchedule || !currentAttendance) return;
+      const item = currentAttendance.days.find((entry) => entry.day === day);
+      if (!item) return;
+
+      closeShiftPicker();
+      selectedEditDay = day;
+      const cell = calendarCell(day);
+      cell?.classList.add("is-selected-for-edit");
+      syncShiftPickerOptions();
+      shiftPicker.hidden = false;
+      animateIn(shiftPicker, { distance: 18, scale: 0.99, duration: 340 });
+      shiftOptions[0]?.focus({ preventScroll: true });
+      announce(`${currentAttendance.month}月${day}日，请选择班次`);
+    }
+
+    function setEditActionState(editing) {
+      isEditingSchedule = editing;
+      calendar.classList.toggle("is-editing", editing);
+      editScheduleButton.classList.toggle("is-primary-action", editing);
+      editScheduleButton.classList.toggle("is-completing", editing);
+      editScheduleButton.setAttribute("aria-pressed", String(editing));
+      editScheduleButton.textContent = editing ? "完成" : "编辑";
+      cancelEditButton.hidden = !editing;
+      reanchorButton.hidden = editing;
+      copyButton.disabled = editing;
+      exportButton.disabled = editing;
+      setEditingCells(editing);
+      if (!editing) closeShiftPicker();
+    }
+
+    function startEditing() {
+      if (!currentAttendance || isEditingSchedule) return;
+      editSnapshot = attendanceLabels();
+      setEditActionState(true);
+      pulse(editScheduleButton);
+      vibrate();
+      announce("编辑模式已开启，请选择要修改的日期");
+    }
+
+    function cancelEditing() {
+      if (!currentAttendance || !isEditingSchedule) return;
+      if (editSnapshot) {
+        currentAttendance.days.forEach((day, index) => {
+          day.label = editSnapshot[index] || "";
+          updateCalendarCell(day);
+        });
+      }
+      editSnapshot = null;
+      syncAttendanceCopy();
+      syncWorkHours();
+      syncExportEdits();
+      setEditActionState(false);
+      editScheduleButton.focus({ preventScroll: true });
+      announce("已取消本次修改");
+    }
+
+    function finishEditing() {
+      if (!currentAttendance || !isEditingSchedule) return;
+      editSnapshot = null;
+      syncAttendanceCopy();
+      syncWorkHours();
+      syncExportEdits();
+      saveCurrentEdits();
+      setEditActionState(false);
+      vibrate(12);
+      pulse(editScheduleButton);
+      announce("班表已更新，下载 Excel 或复制时会使用修改后的内容");
+    }
+
+    function chooseShift(label) {
+      const normalized = normalizedEditLabel(label);
+      const item = currentAttendance?.days?.find(
+        (day) => day.day === selectedEditDay,
+      );
+      if (normalized === null || !item) return;
+
+      item.label = normalized;
+      updateCalendarCell(item);
+      syncAttendanceCopy();
+      syncWorkHours();
+      syncExportEdits();
+      const editedCell = calendarCell(item.day);
+      closeShiftPicker();
+      editedCell?.focus({ preventScroll: true });
+      vibrate();
+      pulse(editedCell);
+      announce(`${currentAttendance.month}月${item.day}日已改为${normalized || "休息"}`);
+    }
+
     function renderAnchorData(anchor, data) {
       currentAttendance = data;
-      previewMonth.textContent = data.monthTitle;
+      loadStoredEdits(data, anchor);
+      syncAttendanceCopy(data);
+      syncWorkHours(data);
       anchorSummary.textContent = formatAnchorSummary(anchor.anchorDate, anchor.post);
       exportDate.value = anchor.anchorDate;
-      exportPost.value = anchor.post;
+      exportPhase.value = String(data.phase);
       renderCalendar(data);
+      syncExportEdits(data);
+      setEditActionState(false);
       scheduleTitle.focus({ preventScroll: true });
       announce("本月班表已生成");
     }
@@ -287,6 +1112,7 @@
       setError(scheduleError, "");
       if (!preparedData) {
         calendarShell.setAttribute("aria-busy", "true");
+        renderCalendarSkeleton();
       }
       showSchedulePanel();
 
@@ -331,7 +1157,6 @@
         version: 1,
         revisionId,
         anchorDate: dateInput.value,
-        phase: Number(postSelect.value),
         post: selectedPost(),
       };
 
@@ -370,12 +1195,55 @@
       }
     });
 
+    editScheduleButton.addEventListener("click", () => {
+      if (isEditingSchedule) {
+        finishEditing();
+        return;
+      }
+      startEditing();
+    });
+    cancelEditButton.addEventListener("click", cancelEditing);
+
+    calendar.addEventListener("click", (event) => {
+      const cell = event.target.closest(".calendar-cell[data-day]");
+      if (!cell) return;
+      openShiftPicker(Number(cell.dataset.day));
+    });
+    calendar.addEventListener("keydown", (event) => {
+      if (!isEditingSchedule) return;
+      const cell = event.target.closest(".calendar-cell[data-day]");
+      if (!cell || (event.key !== "Enter" && event.key !== " ")) return;
+      event.preventDefault();
+      openShiftPicker(Number(cell.dataset.day));
+    });
+    shiftOptions.forEach((option) => {
+      option.addEventListener("click", () => {
+        chooseShift(option.dataset.editLabel || "");
+      });
+    });
+    shiftPicker.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      closeShiftPicker();
+      editScheduleButton.focus({ preventScroll: true });
+    });
+    document.addEventListener("pointerdown", (event) => {
+      if (
+        shiftPicker.hidden ||
+        shiftPicker.contains(event.target) ||
+        event.target.closest?.(".calendar-cell[data-day]")
+      ) {
+        return;
+      }
+      closeShiftPicker();
+    });
+
     reanchorButton.addEventListener("click", () => {
+      removeCurrentEdits();
       removeAnchor(key);
-      dateInput.value = "";
-      postSelect.value = "";
-      updateAnchorState();
       showAnchorPanel();
+      setWheelDate(todayDate);
+      resetPostWheel();
       announce("可以重新定位");
     });
 
@@ -396,6 +1264,7 @@
         await writeClipboard(currentAttendance.copyText || "");
         vibrate();
         copyButton.textContent = "已复制";
+        pulse(copyButton);
         announce("整行考勤已复制，可以粘贴到 Excel");
       } catch {
         copyButton.textContent = "复制失败";
@@ -413,21 +1282,38 @@
       const option = Array.from(postSelect.options).find(
         (item) => item.dataset.post === stored.post,
       );
-      if (option) {
-        dateInput.value = stored.anchorDate;
-        postSelect.value = option.value;
-        updateAnchorState();
+      const storedDate = parseDateValue(stored.anchorDate);
+      if (option && isInCurrentMonth(storedDate)) {
+        setWheelDate(storedDate);
+        setPostWheelValue(option.value);
         displayAnchor(stored);
         return;
       }
       removeAnchor(key);
     }
 
-    showAnchorPanel();
+    showAnchorPanel(false);
   }
 
   function initAdmin() {
     const generateButtons = document.querySelectorAll("[data-generate-code]");
+    const focusPostLink = document.querySelector("[data-focus-post]");
+
+    focusPostLink?.addEventListener("click", (event) => {
+      const input = document.getElementById(`post-${focusPostLink.dataset.focusPost}`);
+      if (!input) return;
+
+      event.preventDefault();
+      input.scrollIntoView({
+        behavior: reduceMotion ? "auto" : "smooth",
+        block: "center",
+      });
+      window.setTimeout(
+        () => input.focus({ preventScroll: true }),
+        reduceMotion ? 0 : 280,
+      );
+    });
+
     function generateAccessCode() {
       if (!window.crypto?.getRandomValues) return "";
       const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -453,20 +1339,205 @@
     });
 
     const filterButtons = document.querySelectorAll("[data-cycle-filter]");
-    const cycleItems = document.querySelectorAll("[data-cycle-state]");
+    const cycleList = document.querySelector(".cycle-list");
+    const cycleItems = Array.from(
+      document.querySelectorAll("[data-cycle-state]"),
+    );
     const manageButtons = document.querySelectorAll("[data-cycle-toggle]");
+    const emptyFilter = document.querySelector("[data-cycle-empty]");
+    const cycleSearch = document.getElementById("cycle-search");
+    const cycleSort = document.getElementById("cycle-sort");
+    const visibleCountLabel = document.querySelector(
+      "[data-cycle-visible-count]",
+    );
+    let currentCycleFilter = "all";
+    let currentCycleQuery = "";
+    let currentCycleSort = "newest";
 
-    function closeCyclePanels() {
+    function setCyclePanelState(item, control, trigger, open) {
+      control.getAnimations().forEach((animation) => {
+        if (animation.id === "cycle-disclosure") animation.cancel();
+      });
+
+      if (open) {
+        control.hidden = false;
+        item.classList.add("is-managing");
+        trigger.textContent = "收起";
+        trigger.setAttribute("aria-expanded", "true");
+        if (!supportsWebAnimations || reduceMotion) return;
+
+        const height = control.scrollHeight;
+        const animation = control.animate(
+          [
+            { height: "0px", opacity: 0, transform: "translate3d(0, -6px, 0)" },
+            {
+              height: `${height}px`,
+              opacity: 1,
+              transform: "translate3d(0, 0, 0)",
+            },
+          ],
+          {
+            duration: 360,
+            easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+          },
+        );
+        animation.id = "cycle-disclosure";
+        return;
+      }
+
+      item.classList.remove("is-managing");
+      trigger.textContent = "管理";
+      trigger.setAttribute("aria-expanded", "false");
+      if (control.hidden) return;
+      if (!supportsWebAnimations || reduceMotion) {
+        control.hidden = true;
+        return;
+      }
+
+      const startHeight = control.getBoundingClientRect().height;
+      const animation = control.animate(
+        [
+          {
+            height: `${startHeight}px`,
+            opacity: 1,
+            transform: "translate3d(0, 0, 0)",
+          },
+          {
+            height: "0px",
+            opacity: 0,
+            transform: "translate3d(0, -4px, 0)",
+          },
+        ],
+        {
+          duration: 240,
+          easing: "cubic-bezier(0.4, 0, 1, 1)",
+          fill: "forwards",
+        },
+      );
+      animation.id = "cycle-disclosure";
+      animation.onfinish = () => {
+        control.hidden = true;
+        animation.cancel();
+      };
+    }
+
+    function closeCyclePanels(except = null) {
       document.querySelectorAll(".cycle-item.is-managing").forEach((item) => {
-        item.classList.remove("is-managing");
+        if (item === except) return;
         const control = item.querySelector(".cycle-manage-panel");
         const trigger = item.querySelector("[data-cycle-toggle]");
-        if (control) control.hidden = true;
-        if (trigger) {
-          trigger.textContent = "管理";
-          trigger.setAttribute("aria-expanded", "false");
+        if (control && trigger) {
+          setCyclePanelState(item, control, trigger, false);
         }
       });
+    }
+
+    function cycleItemMatches(item) {
+      const stateMatches =
+        currentCycleFilter === "all" ||
+        item.dataset.cycleState === currentCycleFilter;
+      const queryMatches =
+        !currentCycleQuery ||
+        (item.dataset.cycleSearch || "")
+          .toLocaleLowerCase("zh-CN")
+          .includes(currentCycleQuery);
+      return stateMatches && queryMatches;
+    }
+
+    function compareCycleItems(first, second) {
+      switch (currentCycleSort) {
+        case "name":
+          return (first.dataset.cycleSearch || "").localeCompare(
+            second.dataset.cycleSearch || "",
+            "zh-CN",
+          );
+        case "uses": {
+          const difference =
+            Number(second.dataset.cycleUses || 0) -
+            Number(first.dataset.cycleUses || 0);
+          if (difference !== 0) return difference;
+          break;
+        }
+        default:
+          break;
+      }
+
+      return (
+        Number(second.dataset.cycleOrder || 0) -
+        Number(first.dataset.cycleOrder || 0)
+      );
+    }
+
+    function applyCycleView() {
+      closeCyclePanels();
+      const visibleItems = cycleItems
+        .filter(cycleItemMatches)
+        .sort(compareCycleItems);
+      const visibleSet = new Set(visibleItems);
+
+      if (cycleList) cycleList.append(...visibleItems);
+      cycleItems.forEach((item, index) => {
+        item.getAnimations().forEach((animation) => {
+          if (animation.id === "cycle-filter") animation.cancel();
+        });
+
+        const visible = visibleSet.has(item);
+        if (visible) {
+          item.hidden = false;
+          if (!supportsWebAnimations || reduceMotion) return;
+          const animation = item.animate(
+            [
+              {
+                opacity: 0,
+                transform: "translate3d(0, 8px, 0) scale(0.99)",
+              },
+              {
+                opacity: 1,
+                transform: "translate3d(0, 0, 0) scale(1)",
+              },
+            ],
+            {
+              duration: 300,
+              delay: Math.min(index * 24, 120),
+              easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+              fill: "backwards",
+            },
+          );
+          animation.id = "cycle-filter";
+          return;
+        }
+
+        if (item.hidden) return;
+        if (!supportsWebAnimations || reduceMotion) {
+          item.hidden = true;
+          return;
+        }
+
+        const animation = item.animate(
+          [
+            { opacity: 1, transform: "translate3d(0, 0, 0) scale(1)" },
+            { opacity: 0, transform: "translate3d(0, -4px, 0) scale(0.99)" },
+          ],
+          {
+            duration: 160,
+            easing: "cubic-bezier(0.4, 0, 1, 1)",
+            fill: "forwards",
+          },
+        );
+        animation.id = "cycle-filter";
+        animation.onfinish = () => {
+          if (!cycleItemMatches(item)) {
+            item.hidden = true;
+            animation.cancel();
+          }
+        };
+      });
+      if (visibleCountLabel) {
+        visibleCountLabel.textContent = String(visibleItems.length);
+      }
+      if (emptyFilter) {
+        emptyFilter.hidden = visibleItems.length > 0;
+      }
     }
 
     filterButtons.forEach((button) => {
@@ -477,27 +1548,31 @@
           item.classList.toggle("is-active", selected);
           item.setAttribute("aria-pressed", String(selected));
         });
-        cycleItems.forEach((item) => {
-          item.hidden =
-            filter !== "all" && item.dataset.cycleState !== filter;
-        });
+        currentCycleFilter = filter;
+        applyCycleView();
       });
+    });
+    cycleSearch?.addEventListener("input", () => {
+      currentCycleQuery = cycleSearch.value
+        .trim()
+        .toLocaleLowerCase("zh-CN");
+      applyCycleView();
+    });
+    cycleSort?.addEventListener("change", () => {
+      currentCycleSort = cycleSort.value;
+      applyCycleView();
     });
 
     manageButtons.forEach((button) => {
       button.addEventListener("click", () => {
         const item = button.closest(".cycle-item");
         const control = document.getElementById(button.getAttribute("aria-controls"));
+        const trigger = button;
         if (!item || !control) return;
 
-        const willOpen = control.hidden;
-        closeCyclePanels();
-        if (willOpen) {
-          control.hidden = false;
-          item.classList.add("is-managing");
-          button.textContent = "收起";
-          button.setAttribute("aria-expanded", "true");
-        }
+        const willOpen = !item.classList.contains("is-managing");
+        closeCyclePanels(item);
+        setCyclePanelState(item, control, trigger, willOpen);
       });
     });
 

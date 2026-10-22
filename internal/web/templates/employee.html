@@ -24,15 +24,25 @@
         <div class="anchor-stop" data-stop="date">
           <span class="anchor-node" aria-hidden="true"></span>
           <div class="anchor-field">
-            <label class="field-label" for="anchor-date">最近一次上班</label>
-            <input
-              class="field-input"
-              id="anchor-date"
-              name="anchor_date"
-              type="date"
-              max="{{.MaxDate}}"
-              required
+            <div class="field-label-row">
+              <label class="field-label" for="anchor-date-wheel">最近一次上班</label>
+              <button class="date-today-button" id="anchor-today" type="button">回到今天</button>
+            </div>
+            <input id="anchor-date" name="anchor_date" type="hidden" value="{{.TodayDate}}">
+            <div
+              class="date-wheel-shell"
+              id="anchor-date-shell"
             >
+              <span class="date-wheel-selection" aria-hidden="true"></span>
+              <div
+                class="date-wheel"
+                id="anchor-date-wheel"
+                role="listbox"
+                tabindex="0"
+                aria-label="最近一次上班日期"
+                data-today="{{.TodayDate}}"
+              ></div>
+            </div>
           </div>
         </div>
 
@@ -43,14 +53,42 @@
               <label class="field-label" for="anchor-post">当天岗位</label>
               <span class="shift-chip" id="anchor-shift" aria-live="polite"></span>
             </div>
-            <select class="field-input" id="anchor-post" name="post" required>
+            <select
+              class="visually-hidden"
+              id="anchor-post"
+              name="post"
+              tabindex="-1"
+              aria-hidden="true"
+              required
+            >
               <option value="">选择岗位</option>
               {{range .PostOptions}}
-              <option value="{{.Phase}}" data-post="{{.Post}}" data-label="{{.Label}}">{{.Post}}</option>
+              <option value="{{.Post}}" data-post="{{.Post}}" data-label="{{.Label}}">{{.Post}}</option>
               {{end}}
             </select>
+            <div class="post-wheel-shell">
+              <span class="post-wheel-selection" aria-hidden="true"></span>
+              <div
+                class="post-wheel"
+                id="anchor-post-wheel"
+                role="listbox"
+                tabindex="0"
+                aria-label="当天岗位"
+                {{if .ConfusingPosts}}aria-describedby="confusing-posts-note"{{end}}
+              ></div>
+            </div>
+            {{if .ConfusingPosts}}
+            <p class="confusing-posts-note" id="confusing-posts-note" role="note">
+              <span class="confusing-posts-copy">
+                {{range .ConfusingPosts}}<strong class="confusing-post">{{.}}</strong>{{end}}
+                <span>为混淆班次，不可选。</span>
+              </span>
+              <span class="confusing-posts-guidance">请选择其他岗位作为锚点。</span>
+            </p>
+            {{end}}
           </div>
         </div>
+
       </div>
 
       <p class="form-error anchor-error" id="anchor-error" role="alert" hidden></p>
@@ -63,14 +101,44 @@
 
   <section class="schedule-panel" id="schedule-panel" aria-labelledby="schedule-title" hidden>
     <header class="schedule-heading">
-      <div>
-        <p class="stage-context" id="preview-month">{{.MonthTitle}}</p>
-        <h1 id="schedule-title" tabindex="-1">本月班表</h1>
+      <h1 id="schedule-title" tabindex="-1">{{.MonthTitle}}考勤预览</h1>
+      <div class="schedule-heading-actions">
+        <button
+          class="quiet-button schedule-cancel-button"
+          id="cancel-edit-button"
+          type="button"
+          hidden
+        >取消</button>
+        <button
+          class="quiet-button schedule-edit-button"
+          id="edit-schedule-button"
+          type="button"
+          aria-pressed="false"
+        >编辑</button>
+        <button class="quiet-button" id="reanchor-button" type="button">重新定位</button>
       </div>
-      <button class="quiet-button" id="reanchor-button" type="button">重新定位</button>
     </header>
 
-    <p class="anchor-summary" id="anchor-summary"></p>
+    <div class="schedule-overview">
+      <div class="schedule-anchor-copy">
+        <p class="anchor-summary" id="anchor-summary"></p>
+      </div>
+      <div class="schedule-work-hours" aria-label="整月工时汇总">
+        <div class="work-hours-total" aria-live="polite">
+          <span>本月工时</span>
+          <strong id="work-hours-total">0</strong>
+          <span>小时</span>
+        </div>
+        <div class="work-hours-breakdown" id="work-hours-breakdown">
+          <span>白班 <b id="work-hours-day-count">0</b> 天</span>
+          <span>夜班 <b id="work-hours-night-count">0</b> 天</span>
+          <span>24班 <b id="work-hours-24-count">0</b> 天</span>
+        </div>
+      </div>
+      <p class="schedule-check-note">
+        请核对后使用。与实际班次有出入时，请使用编辑功能修改。
+      </p>
+    </div>
 
     <div class="calendar-shell" id="calendar-shell" aria-busy="true">
       <div class="calendar-weekdays" aria-hidden="true">
@@ -79,12 +147,40 @@
       <div class="calendar-grid" id="calendar-grid"></div>
     </div>
 
+    <div
+      class="calendar-shift-picker"
+      id="calendar-shift-picker"
+      role="dialog"
+      aria-labelledby="calendar-shift-picker-title"
+      hidden
+    >
+      <div class="calendar-shift-picker-copy">
+        <strong id="calendar-shift-picker-title">选择班次</strong>
+        <span>轻点日期即可编辑</span>
+      </div>
+      <div class="calendar-shift-options" role="group" aria-label="选择班次">
+        <button class="shift-option is-rest" type="button" data-edit-label="">
+          <span class="shift-option-swatch" aria-hidden="true"></span>休息
+        </button>
+        <button class="shift-option is-24" type="button" data-edit-label="24班">
+          <span class="shift-option-swatch" aria-hidden="true"></span>24班
+        </button>
+        <button class="shift-option is-day" type="button" data-edit-label="白班">
+          <span class="shift-option-swatch" aria-hidden="true"></span>白班
+        </button>
+        <button class="shift-option is-night" type="button" data-edit-label="夜班">
+          <span class="shift-option-swatch" aria-hidden="true"></span>夜班
+        </button>
+      </div>
+    </div>
+
     <p class="form-error" id="schedule-error" role="alert" tabindex="-1" hidden></p>
 
     <form class="export-form" id="export-form" method="post" action="/app/export">
       <input type="hidden" name="_csrf" value="{{.CSRFToken}}">
       <input type="hidden" name="anchor_date" id="export-anchor-date">
-      <input type="hidden" name="post" id="export-post">
+      <input type="hidden" name="phase" id="export-phase">
+      <input type="hidden" name="edits" id="export-edits">
       <div class="export-actions">
         <button class="primary-button" id="copy-button" type="button">复制整行考勤</button>
         <button class="secondary-button" id="export-button" type="submit">下载 Excel</button>

@@ -65,13 +65,35 @@
           已停用 <span>{{.DisabledCount}}</span>
         </button>
       </div>
+      <div class="cycle-view-tools">
+        <label class="visually-hidden" for="cycle-search">搜索周期</label>
+        <input
+          class="field-input cycle-search-input"
+          id="cycle-search"
+          type="search"
+          placeholder="搜索周期"
+          autocomplete="off"
+        >
+        <label class="visually-hidden" for="cycle-sort">周期排序</label>
+        <select class="field-input cycle-sort-select" id="cycle-sort">
+          <option value="newest">最近发布</option>
+          <option value="name">按名称</option>
+          <option value="uses">按使用次数</option>
+        </select>
+      </div>
     </div>
+    <p class="cycle-result-count" aria-live="polite">
+      显示 <span data-cycle-visible-count>{{.CycleCount}}</span> / {{.CycleCount}}
+    </p>
 
     <div class="cycle-list">
       {{range .Cycles}}
       <article
         class="cycle-item {{if not .Active}}is-disabled{{end}}"
         data-cycle-state="{{if .Active}}active{{else}}disabled{{end}}"
+        data-cycle-search="{{.Title}}"
+        data-cycle-order="{{.RevisionID}}"
+        data-cycle-uses="{{.UseCount}}"
       >
         <div class="cycle-summary-row">
           <div class="cycle-main">
@@ -141,7 +163,7 @@
                     class="field-input"
                     id="cycle-code-{{.RevisionID}}"
                     name="access_code"
-                    minlength="6"
+                    minlength="4"
                     maxlength="64"
                     autocomplete="off"
                     required
@@ -187,6 +209,7 @@
       </article>
       {{end}}
     </div>
+    <p class="cycle-filter-empty" data-cycle-empty hidden>没有符合条件的周期。</p>
     {{else}}
     <div class="empty-state">
       <p>还没有已发布周期。</p>
@@ -212,7 +235,7 @@
           autocomplete="username"
           autocapitalize="none"
           spellcheck="false"
-          minlength="3"
+          minlength="2"
           maxlength="64"
           required
         >
@@ -233,9 +256,9 @@
         <label class="field-label" for="current-password">当前密码</label>
         <input class="field-input" id="current-password" name="current_password" type="password" autocomplete="current-password" required>
         <label class="field-label" for="new-password">新密码</label>
-        <input class="field-input" id="new-password" name="new_password" type="password" minlength="12" autocomplete="new-password" required>
+        <input class="field-input" id="new-password" name="new_password" type="password" minlength="6" autocomplete="new-password" required>
         <label class="field-label" for="confirm-password">再次输入新密码</label>
-        <input class="field-input" id="confirm-password" name="confirm_password" type="password" minlength="12" autocomplete="new-password" required>
+        <input class="field-input" id="confirm-password" name="confirm_password" type="password" minlength="6" autocomplete="new-password" required>
         <button class="secondary-button" type="submit">修改密码</button>
       </form>
     </div>

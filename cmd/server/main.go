@@ -18,8 +18,6 @@ import (
 	"github.com/zhenbo/duty-attendance/internal/web"
 )
 
-const minimumBootstrapPasswordLength = 12
-
 func main() {
 	if err := run(); err != nil {
 		slog.Error("application stopped", "error", err)
@@ -117,10 +115,10 @@ func bootstrapAdmin(
 	if !errors.Is(err, store.ErrNotConfigured) {
 		return fmt.Errorf("checking administrator account: %w", err)
 	}
-	if len([]rune(password)) < minimumBootstrapPasswordLength {
+	if len([]rune(password)) < auth.MinimumPasswordLength {
 		return fmt.Errorf(
 			"BOOTSTRAP_ADMIN_PASSWORD must contain at least %d characters on first start",
-			minimumBootstrapPasswordLength,
+			auth.MinimumPasswordLength,
 		)
 	}
 

@@ -4,7 +4,7 @@
 
 ## 运行
 
-首次启动必须提供至少 12 个字符的管理员初始密码：
+首次启动必须提供至少 6 个字符的管理员初始密码：
 
 ```bash
 export BOOTSTRAP_ADMIN_PASSWORD='replace-with-a-strong-password'

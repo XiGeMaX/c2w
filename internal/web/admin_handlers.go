@@ -15,8 +15,7 @@ import (
 )
 
 const (
-	minimumAdminPasswordLength = 12
-	maximumCycleTitleLength    = 80
+	maximumCycleTitleLength = 80
 )
 
 type adminPageData struct {
@@ -53,6 +52,8 @@ type schedulePreviewPageData struct {
 	PhaseCount          int
 	SuggestedAccessCode string
 	Entries             []schedulePreviewEntry
+	HasPostIssue        bool
+	PostIssueIndex      int
 }
 
 type schedulePreviewEntry struct {
@@ -64,6 +65,8 @@ type schedulePreviewEntry struct {
 	SuggestedLabel domain.ExportLabel
 	PostText       string
 	PostFromNote   bool
+	PostNeedsFix   bool
+	PostFieldError string
 	StartTime      string
 	EndTime        string
 	EndDayOffset   int
@@ -153,7 +156,12 @@ func (s *Server) handleAdminUsername(w http.ResponseWriter, r *http.Request) {
 
 	username, err := auth.NormalizeUsername(r.FormValue("username"))
 	if err != nil {
-		s.renderError(w, r, http.StatusUnprocessableEntity, err.Error())
+		s.renderError(
+			w,
+			r,
+			http.StatusUnprocessableEntity,
+			"用户名需要 2 到 64 个字符，且不能包含空格",
+		)
 		return
 	}
 	if username != account.Username {
@@ -183,8 +191,8 @@ func (s *Server) handleAdminPassword(w http.ResponseWriter, r *http.Request) {
 	currentPassword := r.FormValue("current_password")
 	newPassword := r.FormValue("new_password")
 	confirmPassword := r.FormValue("confirm_password")
-	if utf8.RuneCountInString(newPassword) < minimumAdminPasswordLength {
-		s.renderError(w, r, http.StatusUnprocessableEntity, "新密码至少需要 12 个字符")
+	if utf8.RuneCountInString(newPassword) < auth.MinimumPasswordLength {
+		s.renderError(w, r, http.StatusUnprocessableEntity, "新密码至少需要 6 个字符")
 		return
 	}
 	if newPassword != confirmPassword {
@@ -472,8 +480,7 @@ func (s *Server) handleSchedulePublish(w http.ResponseWriter, r *http.Request) {
 	posts := make([]string, len(parsed.Entries))
 	for index := range parsed.Entries {
 		labels[index] = domain.ExportLabel(r.FormValue(fmt.Sprintf("export_%d", index)))
-		posts[index] = parsed.Entries[index].PostText
-		if posts[index] == "" {
+		if parsed.Entries[index].Kind == domain.ShiftWork {
 			posts[index] = r.FormValue(fmt.Sprintf("post_%d", index))
 		}
 	}
@@ -554,7 +561,7 @@ func (s *Server) renderSchedulePreviewPage(
 			label = labels[index]
 		}
 		post := entry.PostText
-		if post == "" && index < len(fallbackPosts) {
+		if index < len(fallbackPosts) {
 			post = fallbackPosts[index]
 		}
 		kindLabel := "上班"
@@ -577,6 +584,22 @@ func (s *Server) renderSchedulePreviewPage(
 		}
 	}
 
+	postIssueIndex := -1
+	for index := range entries {
+		entry := &entries[index]
+		if entry.IsOff {
+			continue
+		}
+
+		if entry.PostText == "" {
+			entry.PostNeedsFix = true
+			entry.PostFieldError = "请填写岗位备注"
+		}
+		if entry.PostNeedsFix && postIssueIndex < 0 {
+			postIssueIndex = index
+		}
+	}
+
 	s.render(w, status, "admin_schedule_preview.html", schedulePreviewPageData{
 		pageData: pageData{
 			Title:     "发布前检查",
@@ -593,16 +616,16 @@ func (s *Server) renderSchedulePreviewPage(
 		PhaseCount:          len(parsed.Entries),
 		SuggestedAccessCode: suggestedCode,
 		Entries:             entries,
+		HasPostIssue:        postIssueIndex >= 0,
+		PostIssueIndex:      postIssueIndex,
 	})
 }
 
 func publishErrorMessage(err error) string {
 	message := err.Error()
 	switch {
-	case strings.Contains(message, "share post"):
-		return "上班岗位备注必须唯一。请在 Sloop 中为不同上班班次填写不同备注。"
-	case strings.Contains(message, "requires a unique post"):
-		return "每个上班班次都必须有岗位备注。请在 Sloop 中补充备注后重新解析。"
+	case strings.Contains(message, "requires a post"):
+		return "每个上班班次都必须有岗位备注。请在下表补充后再发布。"
 	case strings.Contains(message, "unknown export label"):
 		return "有上班班次无法映射到 24班、白班或夜班，请检查导出班次。"
 	default:

@@ -27,7 +27,7 @@ const (
 	maxPresetItems  = 4_096
 	defaultTimezone = "Asia/Shanghai"
 	minYear         = 1900
-	minAccessLength = 6
+	minAccessLength = 4
 	maxAccessLength = 64
 )
 
@@ -200,7 +200,7 @@ func BuildSchedule(
 	return schedule, nil
 }
 
-// ValidateForPublish enforces the invariants required by employee anchoring.
+// ValidateForPublish enforces the invariants required by schedule generation.
 func ValidateForPublish(schedule domain.Schedule) error {
 	if strings.TrimSpace(schedule.Title) == "" {
 		return errors.New("schedule title is required")
@@ -215,7 +215,6 @@ func ValidateForPublish(schedule domain.Schedule) error {
 		return errors.New("schedule must contain at least one phase")
 	}
 
-	posts := map[string]int{}
 	for index, entry := range schedule.Entries {
 		if entry.Phase != index {
 			return fmt.Errorf("phase %d is not sequential", entry.Phase)
@@ -231,17 +230,8 @@ func ValidateForPublish(schedule domain.Schedule) error {
 				return fmt.Errorf("work phase %d has an unknown export label", entry.Phase)
 			}
 			if entry.PostText == "" {
-				return fmt.Errorf("work phase %d requires a unique post", entry.Phase)
+				return fmt.Errorf("work phase %d requires a post", entry.Phase)
 			}
-			if previous, exists := posts[entry.PostText]; exists {
-				return fmt.Errorf(
-					"work phases %d and %d share post %q",
-					previous,
-					entry.Phase,
-					entry.PostText,
-				)
-			}
-			posts[entry.PostText] = entry.Phase
 		default:
 			return fmt.Errorf("phase %d has invalid kind", entry.Phase)
 		}

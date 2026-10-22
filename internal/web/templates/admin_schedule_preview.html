@@ -6,10 +6,17 @@
     <p class="stage-meta">{{.Timezone}} · {{.PhaseCount}} 项 · 岗位取自班次备注</p>
   </header>
 
-  {{if .Error}}<p class="form-error" role="alert">{{.Error}}</p>{{end}}
+  {{if .Error}}
+  <div class="form-error preview-error" role="alert" tabindex="-1">
+    <span>{{.Error}}</span>
+    {{if .HasPostIssue}}
+    <a href="#post-{{.PostIssueIndex}}" data-focus-post="{{.PostIssueIndex}}">返回修改岗位备注</a>
+    {{end}}
+  </div>
+  {{end}}
 
   <div class="preview-note">
-    <p>备注会直接成为员工选择的岗位名称。发布后，这个访问码固定进入本周期。</p>
+    <p>备注会直接成为员工选择的岗位名称；同名备注不会显示在岗位轮盘中。发布后，这个访问码固定进入本周期。</p>
   </div>
 
   <form method="post" action="/admin/schedule/publish" class="publish-form">
@@ -19,7 +26,7 @@
     <div class="cycle-code-create">
       <div>
         <label class="field-label" for="cycle-access-code">周期访问码</label>
-        <p>可以自定义，也可以重新生成。</p>
+        <p>可以自定义，也可以重新生成。支持 4–64 位字符。</p>
       </div>
       <div class="inline-field">
         <input
@@ -27,7 +34,7 @@
           id="cycle-access-code"
           name="access_code"
           value="{{.SuggestedAccessCode}}"
-          minlength="6"
+          minlength="4"
           maxlength="64"
           autocomplete="off"
           required
@@ -41,7 +48,7 @@
       </div>
     </div>
 
-    <div class="cycle-table-wrap">
+    <div class="cycle-table-wrap" id="schedule-posts">
       <table class="cycle-table">
         <thead>
           <tr>
@@ -73,20 +80,25 @@
               </select>
             </td>
             <td>
-              {{if .PostFromNote}}
-              <input type="hidden" name="post_{{.Index}}" value="{{.PostText}}">
-              <span class="remark-value">{{.PostText}}</span>
-              <span class="remark-source">备注</span>
-              {{else}}
-              <input
-                class="table-input"
-                name="post_{{.Index}}"
-                value="{{.PostText}}"
-                maxlength="500"
-                placeholder="备注为空，请补充"
-                required
-              >
-              {{end}}
+              <div class="post-field">
+                <div class="post-input-row">
+                  <input
+                    class="table-input{{if .PostNeedsFix}} is-invalid{{end}}"
+                    id="post-{{.Index}}"
+                    name="post_{{.Index}}"
+                    value="{{.PostText}}"
+                    maxlength="500"
+                    placeholder="填写当天岗位"
+                    aria-invalid="{{if .PostNeedsFix}}true{{else}}false{{end}}"
+                    {{if .PostNeedsFix}}aria-describedby="post-error-{{.Index}}"{{end}}
+                    required
+                  >
+                  {{if .PostFromNote}}<span class="remark-source">备注</span>{{end}}
+                </div>
+                {{if .PostNeedsFix}}
+                <span class="post-field-error" id="post-error-{{.Index}}">{{.PostFieldError}}</span>
+                {{end}}
+              </div>
             </td>
             {{end}}
           </tr>

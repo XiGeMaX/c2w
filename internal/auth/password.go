@@ -15,6 +15,9 @@ import (
 )
 
 const (
+	// MinimumPasswordLength is the minimum accepted administrator password length.
+	MinimumPasswordLength = 6
+
 	argonMemory      = 64 * 1024
 	argonIterations  = 3
 	argonParallelism = 2

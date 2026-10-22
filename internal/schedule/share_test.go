@@ -121,7 +121,7 @@ func TestClassifyExport(t *testing.T) {
 	}
 }
 
-func TestValidateForPublishRejectsDuplicatePosts(t *testing.T) {
+func TestValidateForPublishAllowsDuplicatePosts(t *testing.T) {
 	t.Parallel()
 
 	current := domain.Schedule{
@@ -133,9 +133,34 @@ func TestValidateForPublishRejectsDuplicatePosts(t *testing.T) {
 		},
 	}
 
-	err := ValidateForPublish(current)
-	if err == nil || !strings.Contains(err.Error(), "share post") {
-		t.Fatalf("ValidateForPublish() error = %v, want duplicate post error", err)
+	if err := ValidateForPublish(current); err != nil {
+		t.Fatalf("ValidateForPublish() error = %v, want duplicate posts allowed", err)
+	}
+}
+
+func TestValidateAccessCodeAllowsFourCharacters(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		code    string
+		wantErr bool
+	}{
+		{name: "four characters", code: "B666"},
+		{name: "four multibyte characters", code: "值班代码"},
+		{name: "three characters", code: "B66", wantErr: true},
+		{name: "too long", code: strings.Repeat("A", 65), wantErr: true},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			err := ValidateAccessCode(test.code)
+			if (err != nil) != test.wantErr {
+				t.Fatalf("ValidateAccessCode(%q) error = %v, wantErr %v", test.code, err, test.wantErr)
+			}
+		})
 	}
 }
 

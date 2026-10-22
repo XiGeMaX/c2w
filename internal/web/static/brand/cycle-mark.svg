@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-labelledby="title desc">
+  <title id="title">值班考勤</title>
+  <desc id="desc">深林绿色圆角方块内，一圈留有开口的纸白色环形轨迹与一枚暖金色归位勾。</desc>
+  <rect width="64" height="64" rx="15" fill="#194936"/>
+  <rect x="0.75" y="0.75" width="62.5" height="62.5" rx="14.25" fill="none" stroke="#f5f1e6" stroke-opacity=".14" stroke-width="1.5"/>
+  <path d="M45.79 20.43A18 18 0 1 0 48.69 38.74" fill="none" stroke="#f5f1e6" stroke-linecap="round" stroke-width="5.2"/>
+  <path d="M24.25 32.45 30.2 38.4 40.8 26.25" fill="none" stroke="#e6bc55" stroke-linecap="round" stroke-linejoin="round" stroke-width="4.5"/>
+</svg>
