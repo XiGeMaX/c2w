@@ -67,7 +67,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 
 	if err := s.initialize(ctx); err != nil {
 		_ = db.Close()
-		return nil, err
+		return nil, fmt.Errorf("initializing sqlite database %q: %w", path, err)
 	}
 
 	return s, nil

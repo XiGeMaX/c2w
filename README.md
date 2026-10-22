@@ -44,34 +44,34 @@
 ```yaml
 services:
   c2w:
+    container_name: c2w
     image: ghcr.io/xigemax/c2w:latest
-    pull_policy: always
+    user: "${C2W_UID:?C2W_UID is required}:${C2W_GID:?C2W_GID is required}"
     restart: unless-stopped
-    stop_grace_period: 20s
     ports:
-      - "${C2W_PORT:-8080}:8080"
+      - "8080:8080"
     environment:
-      LISTEN_ADDR: 0.0.0.0:8080
-      DATABASE_PATH: /data/attendance.db
-      BOOTSTRAP_ADMIN_USERNAME: "${BOOTSTRAP_ADMIN_USERNAME:-admin}"
       BOOTSTRAP_ADMIN_PASSWORD: "${BOOTSTRAP_ADMIN_PASSWORD:?BOOTSTRAP_ADMIN_PASSWORD is required}"
-      COOKIE_SECURE: "${COOKIE_SECURE:-false}"
-      LOG_LEVEL: "${LOG_LEVEL:-info}"
-      TZ: "${TZ:-Asia/Shanghai}"
-    security_opt:
-      - no-new-privileges:true
+      TZ: Asia/Shanghai
     volumes:
       - ./data:/data
 ```
 
-在同一目录设置初始管理员密码并启动：
+首次部署时生成 `.env`，让容器使用当前宿主机用户的 UID/GID，并随机生成初始管理员密码：
 
 ```bash
-export BOOTSTRAP_ADMIN_PASSWORD='<至少 6 位的强密码>'
+umask 077
+admin_password="$(openssl rand -hex 16)"
+printf 'C2W_UID=%s\nC2W_GID=%s\nBOOTSTRAP_ADMIN_PASSWORD=%s\n' \
+  "$(id -u)" "$(id -g)" "$admin_password" > .env
+printf '初始管理员密码: %s\n' "$admin_password"
+unset admin_password
 mkdir -p ./data
 docker compose up -d
 docker compose ps
 ```
+
+密码会保存在权限为 `600` 的 `.env` 中。如需使用自定义密码，可在首次启动前修改该文件。
 
 启动成功后打开 `http://127.0.0.1:8080`：
 
@@ -96,13 +96,24 @@ curl --fail http://127.0.0.1:8080/healthz
 
 SQLite 数据库保存在宿主机当前目录的 `./data` 中。删除或重建容器不会删除数据；备份或迁移该目录即可保留全部数据。
 
-镜像默认以非 root 用户运行。在 Linux 主机上，需要确保 `./data` 对容器用户 UID `65532` 可写：
+容器通过 `C2W_UID` 和 `C2W_GID` 以宿主机当前用户身份运行，因此 `./data` 必须由该用户创建或可写。数据库创建成功后，不要随意修改这两个值。
 
-```bash
-sudo chown -R 65532:65532 ./data
-```
+> [!TIP]
+> 如果日志包含 `unable to open database file (14)`，通常是 `C2W_UID`/`C2W_GID` 与 `./data` 的宿主机所有者不一致。用 `ls -ld ./data` 和 `id -u`、`id -g` 核对；目录所有者仍不正确时执行 `sudo chown -R "$(id -u):$(id -g)" ./data`，修正 `.env` 后运行 `docker compose up -d --force-recreate`。
 
 首次启动成功后会自动创建 `./data/attendance.db`。
+
+如果旧部署使用命名卷，切换绑定目录前需要先把数据复制到 `./data`。先通过 `docker volume ls` 找到实际卷名，再执行：
+
+```bash
+mkdir -p ./data
+docker run --rm \
+  -v <volume-name>:/from \
+  -v "$PWD/data:/to" \
+  alpine sh -c 'cp -a /from/. /to/'
+```
+
+复制并确认数据可读后再删除旧卷。
 
 如果 GHCR 包为私有，先在部署服务器登录：
 
@@ -138,7 +149,7 @@ environment:
   COOKIE_SECURE: "true"
 ```
 
-如果直接暴露端口，建议使用 `C2W_PORT=127.0.0.1:8080`，再通过反向代理提供外部访问。
+通过反向代理提供外部访问时，将端口映射改为 `127.0.0.1:8080:8080`。
 
 ## GHCR 自动发布
 
@@ -180,7 +191,10 @@ make run
 打开 `http://127.0.0.1:8080`。也可以直接使用 Docker 从当前源码构建：
 
 ```bash
+export C2W_UID="$(id -u)"
+export C2W_GID="$(id -g)"
 export BOOTSTRAP_ADMIN_PASSWORD='replace-with-a-strong-password'
+mkdir -p ./data
 docker compose -f docker-compose.yml up -d --build
 ```
 

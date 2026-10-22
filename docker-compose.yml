@@ -1,19 +1,15 @@
 services:
-  attendance:
+  c2w:
+    container_name: c2w
+    image: ghcr.io/xigemax/c2w:latest
     build: .
+    user: "${C2W_UID:?C2W_UID is required}:${C2W_GID:?C2W_GID is required}"
     restart: unless-stopped
     ports:
       - "8080:8080"
     environment:
-      LISTEN_ADDR: 0.0.0.0:8080
-      DATABASE_PATH: /data/attendance.db
-      BOOTSTRAP_ADMIN_USERNAME: ${BOOTSTRAP_ADMIN_USERNAME:-admin}
-      BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:?请在 .env 中设置初始管理员密码}
-      COOKIE_SECURE: ${COOKIE_SECURE:-false}
-      LOG_LEVEL: ${LOG_LEVEL:-info}
+      BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:?请先设置初始管理员密码}
+      TZ: Asia/Shanghai
     volumes:
-      - attendance-data:/data
-
-volumes:
-  attendance-data:
+      - ./data:/data
 
