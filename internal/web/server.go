@@ -104,6 +104,10 @@ func (s *Server) Handler() http.Handler {
 		"POST /admin/cycles/{id}/delete",
 		s.requireAdmin(s.handleCycleDelete),
 	)
+	mux.HandleFunc(
+		"POST /admin/groups/{timelineID}/segments/{revisionID}/delete",
+		s.requireAdmin(s.handleTimelineSegmentDelete),
+	)
 	mux.HandleFunc("POST /admin/schedule/preview", s.requireAdmin(s.handleSchedulePreview))
 	mux.HandleFunc("POST /admin/schedule/publish", s.requireAdmin(s.handleSchedulePublish))
 
@@ -201,7 +205,7 @@ func (s *Server) requireEmployee(next http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 
-		if session.ScheduleRevisionID <= 0 {
+		if session.ScheduleGroupID <= 0 {
 			_ = s.store.DeleteSession(r.Context(), session.TokenHash)
 			s.clearSessionCookie(w)
 
@@ -214,7 +218,7 @@ func (s *Server) requireEmployee(next http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 
-		access, err := s.store.AccessCodeForRevision(r.Context(), session.ScheduleRevisionID)
+		access, err := s.store.AccessCodeForRevision(r.Context(), session.ScheduleGroupID)
 		if err != nil {
 			_ = s.store.DeleteSession(r.Context(), session.TokenHash)
 			s.clearSessionCookie(w)

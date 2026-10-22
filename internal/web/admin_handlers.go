@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/zhenbo/duty-attendance/internal/auth"
@@ -30,30 +31,47 @@ type adminPageData struct {
 }
 
 type adminCycleView struct {
-	RevisionID      int64
-	RevisionNo      int64
-	Title           string
-	Timezone        string
-	PhaseCount      int
-	PublishedAt     string
-	UpdatedAt       string
-	Active          bool
-	CodeVersion     int64
-	GenerationCount int64
-	UseCount        int64
-	LastUsed        string
+	GroupID           int64
+	PrimaryRevisionID int64
+	Title             string
+	Timezone          string
+	PhaseCount        int
+	PublishedAt       string
+	UpdatedAt         string
+	Active            bool
+	CodeVersion       int64
+	GenerationCount   int64
+	UseCount          int64
+	LastUsed          string
+	MemberCount       int
 }
 
 type schedulePreviewPageData struct {
 	pageData
-	Token               string
-	Title               string
-	Timezone            string
-	PhaseCount          int
+	TimelineID          int64
+	TimelineTitle       string
+	IsUpdate            bool
 	SuggestedAccessCode string
-	Entries             []schedulePreviewEntry
-	HasPostIssue        bool
-	PostIssueIndex      int
+	Cycles              []schedulePreviewCycle
+	CycleCount          int
+	PrimarySequence     int
+	TodayDate           string
+}
+
+type schedulePreviewCycle struct {
+	Index          int
+	Number         int
+	Existing       bool
+	Deletable      bool
+	RevisionID     int64
+	Token          string
+	Title          string
+	Timezone       string
+	PhaseCount     int
+	IsPrimary      bool
+	Entries        []schedulePreviewEntry
+	HasPostIssue   bool
+	PostIssueIndex int
 }
 
 type schedulePreviewEntry struct {
@@ -114,18 +132,19 @@ func (s *Server) handleAdminPage(w http.ResponseWriter, r *http.Request) {
 			data.DisabledCount++
 		}
 		data.Cycles = append(data.Cycles, adminCycleView{
-			RevisionID:      cycle.RevisionID,
-			RevisionNo:      cycle.RevisionNo,
-			Title:           cycle.Title,
-			Timezone:        cycle.Timezone,
-			PhaseCount:      cycle.PhaseCount,
-			PublishedAt:     cycle.PublishedAt.In(local).Format("2006-01-02 15:04"),
-			UpdatedAt:       cycle.UpdatedAt.In(local).Format("2006-01-02 15:04"),
-			Active:          cycle.Active,
-			CodeVersion:     cycle.CodeVersion,
-			GenerationCount: cycle.GenerationCount,
-			UseCount:        cycle.UseCount,
-			LastUsed:        lastUsed,
+			GroupID:           cycle.GroupID,
+			PrimaryRevisionID: cycle.PrimaryRevisionID,
+			Title:             cycle.Title,
+			Timezone:          cycle.Timezone,
+			PhaseCount:        cycle.PhaseCount,
+			PublishedAt:       cycle.PublishedAt.In(local).Format("2006-01-02 15:04"),
+			UpdatedAt:         cycle.UpdatedAt.In(local).Format("2006-01-02 15:04"),
+			Active:            cycle.Active,
+			CodeVersion:       cycle.CodeVersion,
+			GenerationCount:   cycle.GenerationCount,
+			UseCount:          cycle.UseCount,
+			LastUsed:          lastUsed,
+			MemberCount:       cycle.MemberCount,
 		})
 	}
 
@@ -422,6 +441,53 @@ func (s *Server) handleCycleDelete(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/admin?notice=cycle_deleted", http.StatusSeeOther)
 }
 
+func (s *Server) handleTimelineSegmentDelete(w http.ResponseWriter, r *http.Request) {
+	session, _ := currentSession(r.Context())
+	if err := s.prepareAdminForm(w, r, session); err != nil {
+		s.renderError(w, r, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	timelineID, err := strconv.ParseInt(r.PathValue("timelineID"), 10, 64)
+	if err != nil || timelineID <= 0 {
+		s.renderError(w, r, http.StatusBadRequest, "周期组编号不正确")
+		return
+	}
+	revisionID, err := strconv.ParseInt(r.PathValue("revisionID"), 10, 64)
+	if err != nil || revisionID <= 0 {
+		s.renderError(w, r, http.StatusBadRequest, "周期编号不正确")
+		return
+	}
+
+	deleted, err := s.store.DeleteTimelineSegment(r.Context(), timelineID, revisionID)
+	switch {
+	case errors.Is(err, store.ErrLastTimelineSegment):
+		s.renderError(w, r, http.StatusConflict, "周期组至少需要保留一个周期")
+		return
+	case errors.Is(err, store.ErrNotFound), errors.Is(err, store.ErrNotConfigured):
+		s.renderError(w, r, http.StatusNotFound, "周期组或其中周期不存在")
+		return
+	case err != nil:
+		internalError(s.logger, w, r, err)
+		return
+	}
+
+	if err := s.store.AppendAudit(
+		r.Context(),
+		"timeline.segment_deleted",
+		map[string]any{
+			"timeline_id": timelineID,
+			"revision_id": revisionID,
+			"sequence":    deleted.Sequence,
+			"title":       deleted.Title,
+		},
+	); err != nil {
+		s.logger.WarnContext(r.Context(), "recording timeline segment deletion audit failed", "error", err)
+	}
+
+	http.Redirect(w, r, "/admin?notice=timeline_segment_deleted", http.StatusSeeOther)
+}
+
 func (s *Server) handleSchedulePreview(w http.ResponseWriter, r *http.Request) {
 	session, _ := currentSession(r.Context())
 	if err := s.prepareAdminForm(w, r, session); err != nil {
@@ -429,37 +495,133 @@ func (s *Server) handleSchedulePreview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	tokenValue := strings.TrimSpace(r.FormValue("share"))
-	token, err := schedule.ExtractToken(tokenValue)
+	timelineID, err := parseOptionalTimelineID(r.FormValue("timeline_id"))
+	if err != nil {
+		s.renderError(w, r, http.StatusBadRequest, "周期组编号不正确")
+		return
+	}
+
+	var existing *domain.ScheduleTimeline
+	if timelineID > 0 {
+		timeline, err := s.store.TimelineByOwnerRevision(r.Context(), timelineID)
+		if errors.Is(err, store.ErrNotFound) {
+			s.renderError(w, r, http.StatusNotFound, "周期组不存在")
+			return
+		}
+		if err != nil {
+			internalError(s.logger, w, r, err)
+			return
+		}
+		existing = &timeline
+	}
+
+	tokens, err := parseShareTokens(r.FormValue("share"))
 	if err != nil {
 		s.renderError(w, r, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
-
-	parsed, err := schedule.DecodeShare(token)
-	if err != nil {
-		s.renderError(w, r, http.StatusUnprocessableEntity, "无法解析这个班表链接："+err.Error())
+	if timelineID == 0 && len(tokens) == 0 {
+		s.renderError(w, r, http.StatusUnprocessableEntity, "请至少粘贴一个班表链接")
 		return
 	}
 
-	suggestedCode, err := auth.GenerateAccessCode()
-	if err != nil {
-		internalError(s.logger, w, r, err)
-		return
+	parsedShares := make([]schedule.ParsedShare, len(tokens))
+	timezone := ""
+	for index, token := range tokens {
+		parsed, err := schedule.DecodeShare(token)
+		if err != nil {
+			s.renderError(
+				w,
+				r,
+				http.StatusUnprocessableEntity,
+				fmt.Sprintf("第 %d 个班表无法解析：%v", index+1, err),
+			)
+			return
+		}
+		if timezone == "" {
+			timezone = parsed.Timezone
+		}
+		if parsed.Timezone != timezone {
+			s.renderError(w, r, http.StatusUnprocessableEntity, "合并周期必须使用相同时区")
+			return
+		}
+		parsedShares[index] = parsed
+	}
+	if existing != nil {
+		if timezone == "" {
+			timezone = existing.Timezone
+		}
+		if timezone != existing.Timezone {
+			s.renderError(w, r, http.StatusUnprocessableEntity, "新周期必须与现有周期组使用相同时区")
+			return
+		}
 	}
 
-	s.renderSchedulePreviewPage(
-		w,
-		r,
-		session,
-		http.StatusOK,
-		token,
-		parsed,
-		nil,
-		nil,
-		suggestedCode,
-		"",
-	)
+	cycles := make([]schedulePreviewCycle, 0, len(parsedShares)+4)
+	primarySequence := 0
+	if existing != nil {
+		for _, segment := range existing.Segments {
+			isPrimary := segment.RevisionID == existing.PrimaryRevisionID
+			if isPrimary {
+				primarySequence = len(cycles)
+			}
+			cycles = append(cycles, schedulePreviewCycle{
+				Index:      len(cycles),
+				Number:     len(cycles) + 1,
+				Existing:   true,
+				Deletable:  len(existing.Segments) > 1,
+				RevisionID: segment.RevisionID,
+				Title:      segment.Title,
+				Timezone:   existing.Timezone,
+				PhaseCount: len(segment.Schedule.Entries),
+				IsPrimary:  isPrimary,
+				Entries:    previewEntriesFromSchedule(segment.Schedule, nil, nil),
+			})
+		}
+	}
+	for index, parsed := range parsedShares {
+		cycles = append(cycles, schedulePreviewCycle{
+			Index:      len(cycles),
+			Number:     len(cycles) + 1,
+			Token:      tokens[index],
+			Title:      parsed.Title,
+			Timezone:   parsed.Timezone,
+			PhaseCount: len(parsed.Entries),
+			Entries:    previewEntriesFromParsed(parsed, nil, nil),
+		})
+	}
+
+	title := "合并周期"
+	suggestedCode := ""
+	if existing != nil {
+		title = existing.Title
+	} else {
+		suggestedCode, err = auth.GenerateAccessCode()
+		if err != nil {
+			internalError(s.logger, w, r, err)
+			return
+		}
+	}
+	markPreviewPostIssues(cycles)
+
+	s.render(w, http.StatusOK, "admin_schedule_preview.html", schedulePreviewPageData{
+		pageData: pageData{
+			Title:     "并行周期组",
+			Page:      "admin-preview",
+			BodyClass: "page-admin-preview",
+			CSRFToken: session.CSRFToken,
+			LoggedIn:  true,
+			IsAdmin:   true,
+		},
+		TimelineID:          timelineID,
+		TimelineTitle:       title,
+		IsUpdate:            existing != nil,
+		SuggestedAccessCode: suggestedCode,
+		Cycles:              cycles,
+		CycleCount:          len(cycles),
+		PrimarySequence:     primarySequence,
+		TodayDate:           s.now().Format(time.DateOnly),
+	})
 }
 
 func (s *Server) handleSchedulePublish(w http.ResponseWriter, r *http.Request) {
@@ -469,57 +631,169 @@ func (s *Server) handleSchedulePublish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	token := strings.TrimSpace(r.FormValue("share_token"))
-	parsed, err := schedule.DecodeShare(token)
+	timelineID, err := parseOptionalTimelineID(r.FormValue("timeline_id"))
 	if err != nil {
-		s.renderError(w, r, http.StatusUnprocessableEntity, "班表链接已失效，请重新解析")
+		s.renderError(w, r, http.StatusBadRequest, "周期组编号不正确")
+		return
+	}
+	cycleCount, err := strconv.Atoi(r.FormValue("cycle_count"))
+	if err != nil || cycleCount <= 0 || cycleCount > 32 {
+		s.renderError(w, r, http.StatusUnprocessableEntity, "周期数量不正确")
 		return
 	}
 
-	labels := make([]domain.ExportLabel, len(parsed.Entries))
-	posts := make([]string, len(parsed.Entries))
-	for index := range parsed.Entries {
-		labels[index] = domain.ExportLabel(r.FormValue(fmt.Sprintf("export_%d", index)))
-		if parsed.Entries[index].Kind == domain.ShiftWork {
-			posts[index] = r.FormValue(fmt.Sprintf("post_%d", index))
+	title := strings.TrimSpace(r.FormValue("timeline_title"))
+	if timelineID == 0 && (title == "" || utf8.RuneCountInString(title) > maximumCycleTitleLength) {
+		s.renderError(w, r, http.StatusUnprocessableEntity, "周期组名称必须为 1 到 80 个字符")
+		return
+	}
+
+	primarySequence, err := strconv.Atoi(r.FormValue("primary_sequence"))
+	if err != nil || primarySequence < 0 || primarySequence >= cycleCount {
+		s.renderError(w, r, http.StatusUnprocessableEntity, "请选择一个主周期")
+		return
+	}
+
+	existingMembers := make(map[int64]domain.Schedule)
+	timezone := ""
+	if timelineID > 0 {
+		group, loadErr := s.store.TimelineByOwnerRevision(r.Context(), timelineID)
+		if errors.Is(loadErr, store.ErrNotFound) {
+			s.renderError(w, r, http.StatusNotFound, "周期组不存在")
+			return
+		}
+		if loadErr != nil {
+			internalError(s.logger, w, r, loadErr)
+			return
+		}
+		timezone = group.Timezone
+		for _, member := range group.Segments {
+			existingMembers[member.RevisionID] = member.Schedule
+		}
+	}
+	segments := make([]domain.TimelineSegment, 0, cycleCount)
+	plans := make([]domain.TimelineSegmentPlan, 0, cycleCount)
+	seenRevisions := make(map[int64]struct{}, cycleCount)
+	for index := 0; index < cycleCount; index++ {
+		revisionID, _ := strconv.ParseInt(r.FormValue(fmt.Sprintf("revision_%d", index)), 10, 64)
+		var current domain.Schedule
+
+		if revisionID > 0 {
+			var ok bool
+			current, ok = existingMembers[revisionID]
+			if !ok {
+				s.renderError(w, r, http.StatusUnprocessableEntity, "周期组中的旧周期不存在")
+				return
+			}
+			if _, duplicate := seenRevisions[revisionID]; duplicate {
+				s.renderError(w, r, http.StatusUnprocessableEntity, "周期组中存在重复周期")
+				return
+			}
+			seenRevisions[revisionID] = struct{}{}
+		} else {
+			token, tokenErr := schedule.ExtractToken(r.FormValue(fmt.Sprintf("share_token_%d", index)))
+			if tokenErr != nil {
+				s.renderError(w, r, http.StatusUnprocessableEntity, "新周期链接已失效，请重新解析")
+				return
+			}
+			parsed, parseErr := schedule.DecodeShare(token)
+			if parseErr != nil {
+				s.renderError(w, r, http.StatusUnprocessableEntity, "新周期链接已失效，请重新解析")
+				return
+			}
+			labels := make([]domain.ExportLabel, len(parsed.Entries))
+			posts := make([]string, len(parsed.Entries))
+			for entryIndex, entry := range parsed.Entries {
+				labels[entryIndex] = domain.ExportLabel(
+					r.FormValue(fmt.Sprintf("export_%d_%d", index, entryIndex)),
+				)
+				if entry.Kind == domain.ShiftWork {
+					posts[entryIndex] = r.FormValue(fmt.Sprintf("post_%d_%d", index, entryIndex))
+				}
+			}
+			current, err = schedule.BuildSchedule(parsed, labels, posts, auth.HashToken(token))
+			if err != nil {
+				s.renderError(w, r, http.StatusUnprocessableEntity, publishErrorMessage(err))
+				return
+			}
+		}
+
+		if timezone == "" {
+			timezone = current.Timezone
+		}
+		if current.Timezone != timezone {
+			s.renderError(w, r, http.StatusUnprocessableEntity, "合并周期必须使用相同时区")
+			return
+		}
+
+		segments = append(segments, domain.TimelineSegment{
+			RevisionID: revisionID,
+			Sequence:   index,
+			Title:      current.Title,
+			Schedule:   current,
+		})
+		if revisionID == 0 {
+			plans = append(plans, domain.TimelineSegmentPlan{Schedule: current})
 		}
 	}
 
-	code := strings.TrimSpace(r.FormValue("access_code"))
-	if err := schedule.ValidateAccessCode(code); err != nil {
-		s.renderSchedulePreviewPage(
-			w, r, session, http.StatusUnprocessableEntity, token, parsed,
-			labels, posts, code, "请设置一个有效的周期访问码",
-		)
+	primaryRevisionID := segments[primarySequence].RevisionID
+	if primaryRevisionID == 0 {
+		// New revisions receive their IDs inside the transaction. Any zero value
+		// is sufficient for pre-publication membership validation.
+		primaryRevisionID = segments[0].RevisionID
+	}
+	previewTimeline := domain.ScheduleTimeline{
+		GroupID:           timelineID,
+		Title:             title,
+		Timezone:          timezone,
+		PrimaryRevisionID: primaryRevisionID,
+		Segments:          segments,
+	}
+	if err := schedule.ValidateTimeline(previewTimeline); err != nil {
+		s.renderError(w, r, http.StatusUnprocessableEntity, publishErrorMessage(err))
 		return
 	}
 
-	cycle, err := schedule.BuildSchedule(parsed, labels, posts, auth.HashToken(token))
-	if err != nil {
-		s.renderSchedulePreviewPage(
-			w, r, session, http.StatusUnprocessableEntity, token, parsed,
-			labels, posts, code, publishErrorMessage(err),
+	var published domain.ScheduleTimeline
+	event := "timeline.updated"
+	if timelineID == 0 {
+		code := strings.TrimSpace(r.FormValue("access_code"))
+		if err := schedule.ValidateAccessCode(code); err != nil {
+			s.renderError(w, r, http.StatusUnprocessableEntity, "请设置一个有效的访问码")
+			return
+		}
+		codeHash, err := auth.HashPassword(code)
+		if err != nil {
+			internalError(s.logger, w, r, err)
+			return
+		}
+		published, err = s.store.PublishTimeline(
+			r.Context(),
+			title,
+			timezone,
+			plans,
+			primarySequence,
+			codeHash,
+			auth.HashToken(code),
 		)
-		return
-	}
-
-	codeHash, err := auth.HashPassword(code)
-	if err != nil {
-		internalError(s.logger, w, r, err)
-		return
-	}
-	published, err := s.store.PublishCycle(
-		r.Context(),
-		cycle,
-		codeHash,
-		auth.HashToken(code),
-	)
-	if errors.Is(err, store.ErrAccessCodeExists) {
-		s.renderSchedulePreviewPage(
-			w, r, session, http.StatusConflict, token, parsed,
-			labels, posts, code, "这个访问码已用于其他周期，请更换后再发布",
+		if errors.Is(err, store.ErrAccessCodeExists) {
+			s.renderError(w, r, http.StatusConflict, "这个访问码已用于其他周期，请更换")
+			return
+		}
+		event = "timeline.published"
+	} else {
+		var err error
+		published, err = s.store.UpdateTimeline(
+			r.Context(),
+			timelineID,
+			plans,
+			primarySequence,
 		)
-		return
+		if errors.Is(err, store.ErrNotConfigured) {
+			s.renderError(w, r, http.StatusNotFound, "周期组不存在")
+			return
+		}
 	}
 	if err != nil {
 		internalError(s.logger, w, r, err)
@@ -528,34 +802,78 @@ func (s *Server) handleSchedulePublish(w http.ResponseWriter, r *http.Request) {
 
 	if err := s.store.AppendAudit(
 		r.Context(),
-		"schedule.published",
+		event,
 		map[string]any{
-			"revision_id":   published.RevisionID,
-			"revision_no":   published.RevisionNo,
-			"phase_count":   len(published.Entries),
-			"source_sha256": published.SourceSHA256,
+			"timeline_id":         published.GroupID,
+			"primary_revision_id": published.PrimaryRevisionID,
+			"member_count":        len(published.Segments),
 		},
 	); err != nil {
-		s.logger.WarnContext(r.Context(), "recording schedule audit failed", "error", err)
+		s.logger.WarnContext(r.Context(), "recording timeline audit failed", "error", err)
 	}
 
 	http.Redirect(w, r, "/admin?notice=schedule_published", http.StatusSeeOther)
 }
 
-func (s *Server) renderSchedulePreviewPage(
-	w http.ResponseWriter,
-	r *http.Request,
-	session domain.Session,
-	status int,
-	token string,
+func parseOptionalTimelineID(value string) (int64, error) {
+	value = strings.TrimSpace(value)
+	if value == "" || value == "0" {
+		return 0, nil
+	}
+	revisionID, err := strconv.ParseInt(value, 10, 64)
+	if err != nil || revisionID <= 0 {
+		return 0, errors.New("invalid timeline id")
+	}
+	return revisionID, nil
+}
+
+func parseShareTokens(value string) ([]string, error) {
+	lines := strings.Split(strings.ReplaceAll(value, "\r\n", "\n"), "\n")
+	tokens := make([]string, 0, len(lines))
+	for _, line := range lines {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		token, err := schedule.ExtractToken(line)
+		if err != nil {
+			return nil, fmt.Errorf("第 %d 个班表链接无效", len(tokens)+1)
+		}
+		tokens = append(tokens, token)
+	}
+	if len(tokens) > 32 {
+		return nil, errors.New("一次最多合并 32 个周期")
+	}
+	return tokens, nil
+}
+
+func previewEntriesFromParsed(
 	parsed schedule.ParsedShare,
 	labels []domain.ExportLabel,
 	fallbackPosts []string,
-	suggestedCode string,
-	message string,
-) {
-	entries := make([]schedulePreviewEntry, len(parsed.Entries))
-	for index, entry := range parsed.Entries {
+) []schedulePreviewEntry {
+	return buildPreviewEntries(
+		parsed.Entries,
+		labels,
+		fallbackPosts,
+	)
+}
+
+func previewEntriesFromSchedule(
+	current domain.Schedule,
+	labels []domain.ExportLabel,
+	fallbackPosts []string,
+) []schedulePreviewEntry {
+	return buildPreviewEntries(current.Entries, labels, fallbackPosts)
+}
+
+func buildPreviewEntries(
+	source []domain.Entry,
+	labels []domain.ExportLabel,
+	fallbackPosts []string,
+) []schedulePreviewEntry {
+	entries := make([]schedulePreviewEntry, len(source))
+	for index, entry := range source {
 		label := entry.ExportLabel
 		if index < len(labels) {
 			label = labels[index]
@@ -568,7 +886,6 @@ func (s *Server) renderSchedulePreviewPage(
 		if entry.Kind == domain.ShiftOff {
 			kindLabel = "休息"
 		}
-
 		entries[index] = schedulePreviewEntry{
 			Index:          index,
 			Kind:           entry.Kind,
@@ -583,42 +900,30 @@ func (s *Server) renderSchedulePreviewPage(
 			EndDayOffset:   entry.EndDayOffset,
 		}
 	}
+	return entries
+}
 
-	postIssueIndex := -1
-	for index := range entries {
-		entry := &entries[index]
-		if entry.IsOff {
+func markPreviewPostIssues(cycles []schedulePreviewCycle) {
+	for cycleIndex := range cycles {
+		cycle := &cycles[cycleIndex]
+		if cycle.Existing {
 			continue
 		}
-
-		if entry.PostText == "" {
+		firstIssue := -1
+		for entryIndex := range cycle.Entries {
+			entry := &cycle.Entries[entryIndex]
+			if entry.IsOff || entry.PostText != "" {
+				continue
+			}
 			entry.PostNeedsFix = true
 			entry.PostFieldError = "请填写岗位备注"
+			if firstIssue < 0 {
+				firstIssue = entryIndex
+			}
 		}
-		if entry.PostNeedsFix && postIssueIndex < 0 {
-			postIssueIndex = index
-		}
+		cycle.HasPostIssue = firstIssue >= 0
+		cycle.PostIssueIndex = firstIssue
 	}
-
-	s.render(w, status, "admin_schedule_preview.html", schedulePreviewPageData{
-		pageData: pageData{
-			Title:     "发布前检查",
-			Page:      "admin-preview",
-			BodyClass: "page-admin-preview",
-			CSRFToken: session.CSRFToken,
-			Error:     message,
-			LoggedIn:  true,
-			IsAdmin:   true,
-		},
-		Token:               token,
-		Title:               parsed.Title,
-		Timezone:            parsed.Timezone,
-		PhaseCount:          len(parsed.Entries),
-		SuggestedAccessCode: suggestedCode,
-		Entries:             entries,
-		HasPostIssue:        postIssueIndex >= 0,
-		PostIssueIndex:      postIssueIndex,
-	})
 }
 
 func publishErrorMessage(err error) string {

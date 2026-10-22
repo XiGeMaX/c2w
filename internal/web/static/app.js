@@ -94,14 +94,15 @@
     if (!copied) throw new Error("clipboard unavailable");
   }
 
-  function readStoredAnchor(key, revisionId) {
+  function readStoredAnchor(key, groupId) {
     try {
       const raw = window.localStorage.getItem(key);
       if (!raw) return null;
       const value = JSON.parse(raw);
       if (
         value?.version !== 1 ||
-        Number(value.revisionId) !== Number(revisionId) ||
+        Number(value.groupId) !== Number(groupId) ||
+        !Number(value.revisionId) ||
         typeof value.anchorDate !== "string" ||
         typeof value.post !== "string" ||
         Number.isNaN(Number(value.phase))
@@ -160,12 +161,14 @@
     const app = document.getElementById("employee-app");
     if (!app || app.dataset.hasSchedule !== "true") return;
 
-    const key = "dutyAttendanceAnchorV1";
+    const groupId = Number(app.dataset.group);
+    const key = `dutyAttendanceAnchorV2:${groupId}`;
     const revisionId = Number(app.dataset.revision);
     const monthTitle = app.dataset.monthTitle || "";
     const anchorPanel = document.getElementById("anchor-panel");
     const schedulePanel = document.getElementById("schedule-panel");
     const anchorForm = document.getElementById("anchor-form");
+    const cycleSelect = document.getElementById("anchor-cycle");
     const dateInput = document.getElementById("anchor-date");
     const dateWheel = document.getElementById("anchor-date-wheel");
     const todayButton = document.getElementById("anchor-today");
@@ -189,12 +192,18 @@
     const shiftPickerTitle = document.getElementById("calendar-shift-picker-title");
     const shiftOptions = shiftPicker?.querySelectorAll("[data-edit-label]") || [];
     const exportForm = document.getElementById("export-form");
+    const exportAnchorRevision = document.getElementById("export-anchor-revision");
     const exportDate = document.getElementById("export-anchor-date");
     const exportPhase = document.getElementById("export-phase");
     const exportEdits = document.getElementById("export-edits");
     const copyButton = document.getElementById("copy-button");
     const exportButton = document.getElementById("export-button");
     const scheduleTitle = document.getElementById("schedule-title");
+    const cycleConflicts = document.getElementById("cycle-conflicts");
+    const cycleConflictsTitle = document.getElementById("cycle-conflicts-title");
+    const cycleConflictsSummary = document.getElementById("cycle-conflicts-summary");
+    const cycleConflictsDetails = document.getElementById("cycle-conflicts-details");
+    const cycleConflictList = document.getElementById("cycle-conflict-list");
     let currentAttendance = null;
     let currentEditStorageKey = "";
     let editSnapshot = null;
@@ -227,12 +236,18 @@
       !shiftPicker ||
       !shiftPickerTitle ||
       !exportForm ||
+      !exportAnchorRevision ||
       !exportDate ||
       !exportPhase ||
       !exportEdits ||
       !copyButton ||
       !exportButton ||
-      !scheduleTitle
+      !scheduleTitle ||
+      !cycleConflicts ||
+      !cycleConflictsTitle ||
+      !cycleConflictsSummary ||
+      !cycleConflictsDetails ||
+      !cycleConflictList
     ) {
       return;
     }
@@ -563,6 +578,11 @@
     if (!isInCurrentMonth(selectedDate)) selectedDate = todayDate;
     renderDateWheel();
     scrollDateWheelToSelection();
+    cycleSelect?.addEventListener("change", () => {
+      const selectedRevision = Number(cycleSelect.value);
+      if (!selectedRevision) return;
+      window.location.assign(`/app?cycle=${selectedRevision}`);
+    });
 
     const postItems = Array.from(postSelect.options)
       .filter((option) => option.value && option.dataset.post)
@@ -834,7 +854,7 @@
       }
       return [
         "dutyAttendanceEditsV1",
-        revisionId,
+        groupId,
         `${data.year}-${String(data.month).padStart(2, "0")}`,
         `phase-${data.phase}`,
         anchor.anchorDate,
@@ -887,8 +907,10 @@
       }
     }
 
-    function monthDayLabel(day, label) {
-      return `${monthTitle}${day}日，${label || "休息"}`;
+    function monthDayLabel(day, label, post) {
+      const shift = label || "休息";
+      const postNote = post ? `，岗位备注${post}` : "";
+      return `${monthTitle}${day}日，${shift}${postNote}`;
     }
 
     function formatAnchorSummary(anchorDate, post) {
@@ -931,7 +953,10 @@
         if (isCurrentMonth && now.getDate() === item.day) {
           cell.classList.add("is-today");
         }
-        cell.setAttribute("aria-label", monthDayLabel(item.day, item.label));
+        cell.setAttribute(
+          "aria-label",
+          monthDayLabel(item.day, item.label, item.post),
+        );
 
         const number = document.createElement("span");
         number.className = "day-number";
@@ -941,7 +966,11 @@
         mark.className = "shift-mark";
         mark.textContent = item.label || "休";
 
-        cell.append(number, mark);
+        const post = document.createElement("span");
+        post.className = "shift-post-note";
+        post.textContent = item.post || "";
+
+        cell.append(number, mark, post);
         calendar.append(cell);
       }
 
@@ -959,10 +988,13 @@
       cell.classList.add(shiftClass(day.label));
       cell.setAttribute(
         "aria-label",
-        monthDayLabel(day.day, day.label) + (isEditingSchedule ? "，轻点编辑" : ""),
+        monthDayLabel(day.day, day.label, day.post) +
+          (isEditingSchedule ? "，轻点编辑" : ""),
       );
       const mark = cell.querySelector(".shift-mark");
       if (mark) mark.textContent = day.label || "休";
+      const post = cell.querySelector(".shift-post-note");
+      if (post) post.textContent = day.post || "";
     }
 
     function setEditingCells(editing) {
@@ -975,7 +1007,8 @@
         if (item) {
           cell.setAttribute(
             "aria-label",
-            monthDayLabel(item.day, item.label) + (editing ? "，轻点编辑" : ""),
+            monthDayLabel(item.day, item.label, item.post) +
+              (editing ? "，轻点编辑" : ""),
           );
         }
       });
@@ -1098,7 +1131,9 @@
       loadStoredEdits(data, anchor);
       syncAttendanceCopy(data);
       syncWorkHours(data);
+      renderConflicts(data);
       anchorSummary.textContent = formatAnchorSummary(anchor.anchorDate, anchor.post);
+      exportAnchorRevision.value = String(anchor.revisionId);
       exportDate.value = anchor.anchorDate;
       exportPhase.value = String(data.phase);
       renderCalendar(data);
@@ -1106,6 +1141,39 @@
       setEditActionState(false);
       scheduleTitle.focus({ preventScroll: true });
       announce("本月班表已生成");
+    }
+
+    function renderConflicts(data) {
+      const conflicts = Array.isArray(data.conflicts) ? data.conflicts : [];
+      cycleConflictList.replaceChildren();
+      if (conflicts.length === 0) {
+        cycleConflicts.hidden = true;
+        return;
+      }
+
+      const primary = (data.cycles || []).find((cycle) => cycle.isPrimary);
+      const primaryTitle = primary?.title || "主周期";
+      cycleConflictsTitle.textContent = `检测到 ${conflicts.length} 天存在周期冲突`;
+      cycleConflictsSummary.textContent = `Excel 已按主周期「${primaryTitle}」导出，其他周期仅参与差异提示。`;
+      cycleConflicts.hidden = false;
+
+      for (const conflict of conflicts) {
+        const item = document.createElement("li");
+        const heading = document.createElement("strong");
+        heading.textContent = `${data.month}月${conflict.day}日`;
+        item.append(heading);
+
+        const values = document.createElement("span");
+        values.textContent = conflict.values
+          .map(
+            (value) =>
+              `${value.title}${value.isPrimary ? "（主）" : ""}：${value.label || "休息"}`,
+          )
+          .join(" · ");
+        item.append(values);
+        cycleConflictList.append(item);
+      }
+      animateIn(cycleConflicts, { distance: 8, scale: 1, duration: 320 });
     }
 
     async function displayAnchor(anchor, preparedData) {
@@ -1155,6 +1223,7 @@
 
       const anchor = {
         version: 1,
+        groupId,
         revisionId,
         anchorDate: dateInput.value,
         post: selectedPost(),
@@ -1277,15 +1346,19 @@
       }, 1400);
     });
 
-    const stored = readStoredAnchor(key, revisionId);
+    const stored = readStoredAnchor(key, groupId);
     if (stored) {
-      const option = Array.from(postSelect.options).find(
-        (item) => item.dataset.post === stored.post,
-      );
       const storedDate = parseDateValue(stored.anchorDate);
-      if (option && isInCurrentMonth(storedDate)) {
-        setWheelDate(storedDate);
-        setPostWheelValue(option.value);
+      if (isInCurrentMonth(storedDate)) {
+        if (Number(stored.revisionId) === revisionId) {
+          const option = Array.from(postSelect.options).find(
+            (item) => item.dataset.post === stored.post,
+          );
+          if (option) {
+            setWheelDate(storedDate);
+            setPostWheelValue(option.value);
+          }
+        }
         displayAnchor(stored);
         return;
       }
@@ -1295,7 +1368,291 @@
     showAnchorPanel(false);
   }
 
+  function initTimelineCalendars() {
+    const root = document.querySelector(".timeline-cycle-list");
+    if (!root) return;
+
+    const dayMilliseconds = 24 * 60 * 60 * 1000;
+    const cursors = new WeakMap();
+    let draggingGrid = null;
+    let dragAnchor = null;
+
+    function parseDate(value) {
+      const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value || "");
+      if (!match) return null;
+      const date = new Date(
+        Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])),
+      );
+      if (
+        date.getUTCFullYear() !== Number(match[1]) ||
+        date.getUTCMonth() + 1 !== Number(match[2]) ||
+        date.getUTCDate() !== Number(match[3])
+      ) {
+        return null;
+      }
+      return date;
+    }
+
+    function formatDate(value) {
+      return [
+        String(value.getUTCFullYear()).padStart(4, "0"),
+        String(value.getUTCMonth() + 1).padStart(2, "0"),
+        String(value.getUTCDate()).padStart(2, "0"),
+      ].join("-");
+    }
+
+    function startOfMonth(value) {
+      return new Date(Date.UTC(value.getUTCFullYear(), value.getUTCMonth(), 1));
+    }
+
+    function addMonths(value, amount) {
+      return new Date(
+        Date.UTC(value.getUTCFullYear(), value.getUTCMonth() + amount, 1),
+      );
+    }
+
+    function daysInMonth(value) {
+      return new Date(
+        Date.UTC(value.getUTCFullYear(), value.getUTCMonth() + 1, 0),
+      ).getUTCDate();
+    }
+
+    function addDays(value, amount) {
+      return new Date(value.getTime() + amount * dayMilliseconds);
+    }
+
+    function controlsFor(calendar) {
+      const startInput = document.getElementById(calendar.dataset.startInput);
+      const endInput = document.getElementById(calendar.dataset.endInput);
+      const grid = calendar.querySelector("[data-calendar-grid]");
+      const monthLabel = calendar.querySelector("[data-calendar-month]");
+      const previousButton = calendar.querySelector("[data-calendar-prev]");
+      const nextButton = calendar.querySelector("[data-calendar-next]");
+      if (!startInput || !endInput || !grid || !monthLabel) return null;
+      return {
+        calendar,
+        startInput,
+        endInput,
+        grid,
+        monthLabel,
+        previousButton,
+        nextButton,
+      };
+    }
+
+    function selectedRange(controls) {
+      const start = parseDate(controls.startInput.value);
+      const end = parseDate(controls.endInput.value);
+      if (!start || !end) return null;
+      return start <= end ? { start, end } : { start: end, end: start };
+    }
+
+    function cursorFor(controls) {
+      let cursor = cursors.get(controls.calendar);
+      if (cursor) return cursor;
+      const initialDate =
+        parseDate(controls.startInput.value) ||
+        parseDate(controls.endInput.value) ||
+        new Date();
+      cursor = startOfMonth(initialDate);
+      cursors.set(controls.calendar, cursor);
+      return cursor;
+    }
+
+    function renderCalendar(target) {
+      const controls = controlsFor(target);
+      if (!controls) return;
+
+      const cursor = cursorFor(controls);
+      const range = selectedRange(controls);
+      const firstWeekday = cursor.getUTCDay();
+      const totalDays = daysInMonth(cursor);
+      const fragment = document.createDocumentFragment();
+
+      controls.monthLabel.textContent = `${cursor.getUTCFullYear()}年${cursor.getUTCMonth() + 1}月`;
+      for (let index = 0; index < firstWeekday; index += 1) {
+        const placeholder = document.createElement("span");
+        placeholder.className = "timeline-calendar-placeholder";
+        fragment.append(placeholder);
+      }
+
+      for (let day = 1; day <= totalDays; day += 1) {
+        const value = new Date(
+          Date.UTC(cursor.getUTCFullYear(), cursor.getUTCMonth(), day),
+        );
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "timeline-calendar-day";
+        button.dataset.date = formatDate(value);
+        button.textContent = String(day);
+        button.setAttribute(
+          "aria-label",
+          `${cursor.getUTCFullYear()}年${cursor.getUTCMonth() + 1}月${day}日`,
+        );
+        if (
+          range &&
+          value.getTime() >= range.start.getTime() &&
+          value.getTime() <= range.end.getTime()
+        ) {
+          button.classList.add("is-range");
+        }
+        if (range && value.getTime() === range.start.getTime()) {
+          button.classList.add("is-start");
+        }
+        if (range && value.getTime() === range.end.getTime()) {
+          button.classList.add("is-end");
+        }
+        button.setAttribute(
+          "aria-pressed",
+          String(button.classList.contains("is-range")),
+        );
+        fragment.append(button);
+      }
+      controls.grid.replaceChildren(fragment);
+    }
+
+    function currentControls() {
+      return Array.from(
+        root.querySelectorAll("[data-timeline-calendar]"),
+        (calendar) => controlsFor(calendar),
+      ).filter(Boolean);
+    }
+
+    function renderAll() {
+      currentControls().forEach((controls) => renderCalendar(controls.calendar));
+    }
+
+    function setAdjacentRange(index, first, second) {
+      if (!(first instanceof Date) || !(second instanceof Date)) return;
+      const controls = currentControls();
+      if (!controls[index]) return;
+
+      let start = first <= second ? first : second;
+      let end = first <= second ? second : first;
+      let lowerBound = Number.NEGATIVE_INFINITY;
+      let upperBound = Number.POSITIVE_INFINITY;
+
+      if (index > 0) {
+        const previousStart = parseDate(controls[index - 1].startInput.value);
+        if (previousStart) {
+          lowerBound = addDays(previousStart, 1).getTime();
+        }
+      }
+      if (index < controls.length - 1) {
+        const nextEnd = parseDate(controls[index + 1].endInput.value);
+        if (nextEnd) {
+          upperBound = addDays(nextEnd, -1).getTime();
+        }
+      }
+      if (lowerBound > upperBound) return;
+
+      start = new Date(
+        Math.min(Math.max(start.getTime(), lowerBound), upperBound),
+      );
+      end = new Date(
+        Math.min(Math.max(end.getTime(), start.getTime()), upperBound),
+      );
+
+      controls[index].startInput.value = formatDate(start);
+      controls[index].endInput.value = formatDate(end);
+      if (index > 0) {
+        controls[index - 1].endInput.value = formatDate(addDays(start, -1));
+      }
+      if (index < controls.length - 1) {
+        controls[index + 1].startInput.value = formatDate(addDays(end, 1));
+      }
+      renderAll();
+    }
+
+    function calendarIndex(calendar) {
+      return currentControls().findIndex(
+        (controls) => controls.calendar === calendar,
+      );
+    }
+
+    root.addEventListener("pointerdown", (event) => {
+      const grid = event.target.closest("[data-calendar-grid]");
+      const day = event.target.closest("[data-date]");
+      if (!grid || !day || !grid.contains(day)) return;
+
+      event.preventDefault();
+      draggingGrid = grid;
+      dragAnchor = parseDate(day.dataset.date);
+      grid.setPointerCapture?.(event.pointerId);
+      const calendar = grid.closest("[data-timeline-calendar]");
+      const index = calendarIndex(calendar);
+      if (dragAnchor && index >= 0) {
+        setAdjacentRange(index, dragAnchor, dragAnchor);
+      }
+    });
+
+    root.addEventListener("pointermove", (event) => {
+      if (!draggingGrid || !dragAnchor) return;
+      const target = document.elementFromPoint(event.clientX, event.clientY);
+      const day = target?.closest?.("[data-date]");
+      if (!day || !draggingGrid.contains(day)) return;
+
+      const current = parseDate(day.dataset.date);
+      const calendar = draggingGrid.closest("[data-timeline-calendar]");
+      const index = calendarIndex(calendar);
+      if (current && index >= 0) {
+        setAdjacentRange(index, dragAnchor, current);
+      }
+    });
+
+    function finishSelection() {
+      draggingGrid = null;
+      dragAnchor = null;
+    }
+    root.addEventListener("pointerup", finishSelection);
+    root.addEventListener("pointercancel", finishSelection);
+
+    root.addEventListener("click", (event) => {
+      const navigation = event.target.closest(
+        "[data-calendar-prev], [data-calendar-next]",
+      );
+      if (navigation) {
+        const calendar = navigation.closest("[data-timeline-calendar]");
+        const controls = calendar ? controlsFor(calendar) : null;
+        if (!controls) return;
+        const amount = navigation.matches("[data-calendar-prev]") ? -1 : 1;
+        cursors.set(calendar, addMonths(cursorFor(controls), amount));
+        renderCalendar(calendar);
+      }
+    });
+
+    root.addEventListener("change", (event) => {
+      const input = event.target;
+      const calendar = input.closest("[data-timeline-calendar]");
+      if (!calendar) return;
+      const index = calendarIndex(calendar);
+      const controls = controlsFor(calendar);
+      if (index < 0 || !controls) return;
+
+      if (input.matches("[data-timeline-start]")) {
+        const value = parseDate(input.value);
+        if (!value) {
+          renderAll();
+          return;
+        }
+        cursors.set(calendar, startOfMonth(value));
+        setAdjacentRange(index, value, parseDate(controls.endInput.value) || value);
+      } else if (input.matches("[data-timeline-end]")) {
+        const value = parseDate(input.value);
+        if (!value) {
+          renderAll();
+          return;
+        }
+        setAdjacentRange(index, parseDate(controls.startInput.value) || value, value);
+      }
+    });
+
+    root.addEventListener("timeline-layout-change", renderAll);
+    renderAll();
+  }
+
   function initAdmin() {
+    initTimelineCalendars();
     const generateButtons = document.querySelectorAll("[data-generate-code]");
     const focusPostLink = document.querySelector("[data-focus-post]");
 
@@ -1312,6 +1669,88 @@
         () => input.focus({ preventScroll: true }),
         reduceMotion ? 0 : 280,
       );
+    });
+
+    function renumberTimelineCycles() {
+      const form = document.querySelector(".timeline-publish-form");
+      const cards = Array.from(
+        document.querySelectorAll("[data-timeline-cycle]"),
+      );
+      if (!form) return cards;
+
+      cards.forEach((card, newIndex) => {
+        card.dataset.cycleIndex = String(newIndex);
+        const label = card.querySelector("[data-cycle-label]");
+        if (label) label.textContent = `周期 ${newIndex + 1}`;
+
+        card.querySelectorAll("[name]").forEach((field) => {
+          field.name = field.name
+            .replace(
+              /^(revision|share_token)_\d+$/,
+              (_, prefix) => `${prefix}_${newIndex}`,
+            )
+            .replace(
+              /^(export|post)_\d+_(\d+)$/,
+              (_, prefix, entryIndex) =>
+                `${prefix}_${newIndex}_${entryIndex}`,
+            );
+          if (field.name === "primary_sequence") {
+            field.value = String(newIndex);
+          }
+        });
+
+        card.querySelectorAll("[id]").forEach((field) => {
+          field.id = field.id
+            .replace(
+              /^post-\d+-(\d+)$/,
+              (_, entryIndex) => `post-${newIndex}-${entryIndex}`,
+            );
+        });
+        card.querySelectorAll("label[for]").forEach((label) => {
+          label.htmlFor = label.htmlFor
+            .replace(
+              /^post-\d+-(\d+)$/,
+              (_, entryIndex) => `post-${newIndex}-${entryIndex}`,
+            );
+        });
+      });
+
+      const cycleCount = form.querySelector('input[name="cycle_count"]');
+      if (cycleCount) cycleCount.value = String(cards.length);
+      const cycleCountLabel = document.querySelector(
+        "[data-timeline-cycle-count]",
+      );
+      if (cycleCountLabel) {
+        cycleCountLabel.textContent =
+          `${cards.length} 个周期 · 同一自然日并行计算`;
+      }
+      return cards;
+    }
+
+    document.querySelectorAll("[data-remove-pending-cycle]").forEach((button) => {
+      button.addEventListener("click", () => {
+        const cards = Array.from(
+          document.querySelectorAll("[data-timeline-cycle]"),
+        );
+        if (cards.length <= 1) {
+          announce("周期组至少需要保留一个周期");
+          return;
+        }
+
+        const card = button.closest("[data-timeline-cycle]");
+        if (!card) return;
+        const primaryWasChecked =
+          card.querySelector('input[name="primary_sequence"]')?.checked;
+        card.remove();
+        const remainingCards = renumberTimelineCycles();
+        if (primaryWasChecked && remainingCards[0]) {
+          const primary = remainingCards[0].querySelector(
+            'input[name="primary_sequence"]',
+          );
+          if (primary) primary.checked = true;
+        }
+        announce("待发布周期已移除");
+      });
     });
 
     function generateAccessCode() {
@@ -1580,6 +2019,21 @@
       form.addEventListener("submit", (event) => {
         const title = form.dataset.cycleTitle || "此周期";
         if (!window.confirm(`删除“${title}”后无法恢复，确定继续？`)) {
+          event.preventDefault();
+        }
+      });
+    });
+
+    document.querySelectorAll("[data-confirm-segment-delete]").forEach((button) => {
+      button.addEventListener("click", (event) => {
+        const title = button.dataset.segmentTitle || "此周期";
+        const start = button.dataset.segmentStart || "";
+        const end = button.dataset.segmentEnd || "";
+        if (
+          !window.confirm(
+            `删除“${title}”（${start} 至 ${end}）后无法恢复，这些日期将由前一周期接管。确定继续？`,
+          )
+        ) {
           event.preventDefault();
         }
       });

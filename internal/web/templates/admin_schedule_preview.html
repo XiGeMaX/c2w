@@ -1,115 +1,181 @@
 {{define "content"}}
 <section class="admin-stage preview-stage">
   <header class="stage-heading stage-heading-wide">
-    <p class="stage-context">发布新周期</p>
-    <h1>{{.Title}}</h1>
-    <p class="stage-meta">{{.Timezone}} · {{.PhaseCount}} 项 · 岗位取自班次备注</p>
+    <p class="stage-context">{{if .IsUpdate}}管理并行周期组{{else}}新建并行周期组{{end}}</p>
+    <h1>{{.TimelineTitle}}</h1>
+    <p class="stage-meta" data-timeline-cycle-count>{{.CycleCount}} 个周期 · 同一自然日并行计算</p>
   </header>
 
-  {{if .Error}}
-  <div class="form-error preview-error" role="alert" tabindex="-1">
-    <span>{{.Error}}</span>
-    {{if .HasPostIssue}}
-    <a href="#post-{{.PostIssueIndex}}" data-focus-post="{{.PostIssueIndex}}">返回修改岗位备注</a>
-    {{end}}
-  </div>
-  {{end}}
-
   <div class="preview-note">
-    <p>备注会直接成为员工选择的岗位名称；同名备注不会显示在岗位轮盘中。发布后，这个访问码固定进入本周期。</p>
+    <p>每个周期都从当月 1 日独立计算到月底。员工只在一个周期定位，同一日期偏移会映射到全部周期；导出采用主周期，冲突会在员工预览中提示。</p>
   </div>
 
-  <form method="post" action="/admin/schedule/publish" class="publish-form">
+  <form method="post" action="/admin/schedule/publish" class="timeline-publish-form">
     <input type="hidden" name="_csrf" value="{{.CSRFToken}}">
-    <textarea name="share_token" hidden>{{.Token}}</textarea>
+    <input type="hidden" name="timeline_id" value="{{.TimelineID}}">
+    <input type="hidden" name="cycle_count" value="{{.CycleCount}}">
 
-    <div class="cycle-code-create">
+    <div class="timeline-settings">
       <div>
-        <label class="field-label" for="cycle-access-code">周期访问码</label>
-        <p>可以自定义，也可以重新生成。支持 4–64 位字符。</p>
-      </div>
-      <div class="inline-field">
+        <label class="field-label" for="timeline-title">周期组名称</label>
         <input
           class="field-input"
-          id="cycle-access-code"
-          name="access_code"
-          value="{{.SuggestedAccessCode}}"
-          minlength="4"
-          maxlength="64"
-          autocomplete="off"
-          required
+          id="timeline-title"
+          name="timeline_title"
+          value="{{.TimelineTitle}}"
+          maxlength="80"
+          {{if .IsUpdate}}readonly{{else}}required{{end}}
         >
-        <button
-          class="secondary-button"
-          type="button"
-          data-generate-code
-          data-code-target="cycle-access-code"
-        >生成</button>
       </div>
+      {{if not .IsUpdate}}
+      <div>
+        <label class="field-label" for="cycle-access-code">访问码</label>
+        <div class="inline-field">
+          <input
+            class="field-input"
+            id="cycle-access-code"
+            name="access_code"
+            value="{{.SuggestedAccessCode}}"
+            minlength="4"
+            maxlength="64"
+            autocomplete="off"
+            required
+          >
+          <button
+            class="secondary-button"
+            type="button"
+            data-generate-code
+            data-code-target="cycle-access-code"
+          >生成</button>
+        </div>
+      </div>
+      {{end}}
     </div>
 
-    <div class="cycle-table-wrap" id="schedule-posts">
-      <table class="cycle-table">
-        <thead>
-          <tr>
-            <th scope="col">位置</th>
-            <th scope="col">类型</th>
-            <th scope="col">原始班次</th>
-            <th scope="col">时间</th>
-            <th scope="col">Excel 班次</th>
-            <th scope="col">当天岗位</th>
-          </tr>
-        </thead>
-        <tbody>
-          {{range .Entries}}
-          <tr class="{{if .IsOff}}is-off{{end}}">
-            <td class="phase-cell">{{.Index}}</td>
-            <td>{{.KindLabel}}</td>
-            <td>{{.RawName}}</td>
-            <td class="time-cell">{{.StartTime}}–{{.EndTime}}<span>+{{.EndDayOffset}}</span></td>
-            {{if .IsOff}}
-            <td><span class="blank-value">留空</span></td>
-            <td><span class="blank-value">—</span></td>
+    <div class="timeline-cycle-list">
+      {{range .Cycles}}
+      {{$cycle := .}}
+      <article
+        class="timeline-cycle-card"
+        data-timeline-cycle
+        data-cycle-index="{{.Index}}"
+      >
+        <header class="timeline-cycle-heading">
+          <div>
+            <p class="stage-context" data-cycle-label>周期 {{.Number}}</p>
+            <h2>{{.Title}}</h2>
+            <p>{{.Timezone}} · {{.PhaseCount}} 项 · {{if .Existing}}已发布周期{{else}}待发布周期{{end}}</p>
+          </div>
+          <div class="timeline-cycle-tools">
+            <label class="primary-cycle-choice">
+              <input
+                type="radio"
+                name="primary_sequence"
+                value="{{.Index}}"
+                {{if .IsPrimary}}checked{{end}}
+                required
+              >
+              <span>主周期</span>
+            </label>
+            <span class="cycle-status {{if .Existing}}is-active{{else}}is-disabled{{end}}">
+              {{if .Existing}}保留原文{{else}}新周期{{end}}
+            </span>
+            {{if .Existing}}
+              {{if .Deletable}}
+              <button
+                class="danger-button timeline-segment-delete"
+                type="submit"
+                formaction="/admin/groups/{{$.TimelineID}}/segments/{{.RevisionID}}/delete"
+                formmethod="post"
+                formnovalidate
+                data-confirm-segment-delete
+                data-segment-title="{{.Title}}"
+              >删除此周期</button>
+              {{end}}
             {{else}}
-            <td>
-              <select class="table-select" name="export_{{.Index}}" required>
-                <option value="" {{if eq .SuggestedLabel ""}}selected{{end}}>选择</option>
-                <option value="24班" {{if eq .SuggestedLabel "24班"}}selected{{end}}>24班</option>
-                <option value="白班" {{if eq .SuggestedLabel "白班"}}selected{{end}}>白班</option>
-                <option value="夜班" {{if eq .SuggestedLabel "夜班"}}selected{{end}}>夜班</option>
-              </select>
-            </td>
-            <td>
-              <div class="post-field">
-                <div class="post-input-row">
-                  <input
-                    class="table-input{{if .PostNeedsFix}} is-invalid{{end}}"
-                    id="post-{{.Index}}"
-                    name="post_{{.Index}}"
-                    value="{{.PostText}}"
-                    maxlength="500"
-                    placeholder="填写当天岗位"
-                    aria-invalid="{{if .PostNeedsFix}}true{{else}}false{{end}}"
-                    {{if .PostNeedsFix}}aria-describedby="post-error-{{.Index}}"{{end}}
-                    required
-                  >
-                  {{if .PostFromNote}}<span class="remark-source">备注</span>{{end}}
-                </div>
-                {{if .PostNeedsFix}}
-                <span class="post-field-error" id="post-error-{{.Index}}">{{.PostFieldError}}</span>
-                {{end}}
-              </div>
-            </td>
+            <button
+              class="quiet-button timeline-segment-delete"
+              type="button"
+              data-remove-pending-cycle
+            >移除此周期</button>
             {{end}}
-          </tr>
-          {{end}}
-        </tbody>
-      </table>
+          </div>
+        </header>
+
+        <input type="hidden" name="revision_{{.Index}}" value="{{.RevisionID}}">
+        {{if not .Existing}}
+        <textarea name="share_token_{{.Index}}" hidden>{{.Token}}</textarea>
+        {{end}}
+
+        <details class="timeline-cycle-details">
+          <summary>查看 {{.PhaseCount}} 个周期项</summary>
+          <div class="cycle-table-wrap">
+            <table class="cycle-table">
+              <thead>
+                <tr>
+                  <th scope="col">位置</th>
+                  <th scope="col">类型</th>
+                  <th scope="col">原始班次</th>
+                  <th scope="col">时间</th>
+                  <th scope="col">Excel 班次</th>
+                  <th scope="col">当天岗位</th>
+                </tr>
+              </thead>
+              <tbody>
+                {{range .Entries}}
+                <tr class="{{if .IsOff}}is-off{{end}}">
+                  <td class="phase-cell">{{.Index}}</td>
+                  <td>{{.KindLabel}}</td>
+                  <td>{{.RawName}}</td>
+                  <td class="time-cell">{{.StartTime}}–{{.EndTime}}<span>+{{.EndDayOffset}}</span></td>
+                  {{if .IsOff}}
+                  <td><span class="blank-value">留空</span></td>
+                  <td><span class="blank-value">—</span></td>
+                  {{else if $cycle.Existing}}
+                  <td><span class="blank-value">{{.SuggestedLabel}}</span></td>
+                  <td><span class="remark-value">{{.PostText}}</span></td>
+                  {{else}}
+                  <td>
+                    <select class="table-select" name="export_{{$cycle.Index}}_{{.Index}}" required>
+                      <option value="" {{if eq .SuggestedLabel ""}}selected{{end}}>选择</option>
+                      <option value="24班" {{if eq .SuggestedLabel "24班"}}selected{{end}}>24班</option>
+                      <option value="白班" {{if eq .SuggestedLabel "白班"}}selected{{end}}>白班</option>
+                      <option value="夜班" {{if eq .SuggestedLabel "夜班"}}selected{{end}}>夜班</option>
+                    </select>
+                  </td>
+                  <td>
+                    <div class="post-field">
+                      <div class="post-input-row">
+                        <input
+                          class="table-input{{if .PostNeedsFix}} is-invalid{{end}}"
+                          id="post-{{$cycle.Index}}-{{.Index}}"
+                          name="post_{{$cycle.Index}}_{{.Index}}"
+                          value="{{.PostText}}"
+                          maxlength="500"
+                          placeholder="填写当天岗位"
+                          aria-invalid="{{if .PostNeedsFix}}true{{else}}false{{end}}"
+                          required
+                        >
+                        {{if .PostFromNote}}<span class="remark-source">备注</span>{{end}}
+                      </div>
+                    </div>
+                  </td>
+                  {{end}}
+                </tr>
+                {{end}}
+              </tbody>
+            </table>
+          </div>
+        </details>
+      </article>
+      {{end}}
     </div>
 
     <div class="preview-actions">
       <a class="quiet-button" href="/admin">取消</a>
-      <button class="primary-button" type="submit">发布周期</button>
+      <button class="primary-button" type="submit">
+        {{if .IsUpdate}}保存周期组{{else}}发布并行周期组{{end}}
+      </button>
     </div>
   </form>
 </section>

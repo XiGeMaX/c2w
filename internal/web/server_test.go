@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -155,6 +156,10 @@ func TestPreviewAndWorkbook(t *testing.T) {
 	if preview.Phase != 0 || len(preview.Days) < 28 {
 		t.Fatalf("preview = %#v", preview)
 	}
+	if preview.Days[anchorDayIndex(anchorDate)].Post != "北闸" {
+		t.Fatalf("anchor day post note = %q, want 北闸",
+			preview.Days[anchorDayIndex(anchorDate)].Post)
+	}
 	copyCells := strings.Split(preview.CopyText, "\t")
 	anchorDay, err := time.Parse(time.DateOnly, anchorDate)
 	if err != nil {
@@ -166,9 +171,10 @@ func TestPreviewAndWorkbook(t *testing.T) {
 	}
 
 	exportResponse, err := client.PostForm(server.URL+"/app/export", url.Values{
-		"_csrf":       {csrfToken},
-		"anchor_date": {anchorDate},
-		"phase":       {"0"},
+		"_csrf":              {csrfToken},
+		"anchor_revision_id": {formatID(cycle.RevisionID)},
+		"anchor_date":        {anchorDate},
+		"phase":              {"0"},
 	})
 	if err != nil {
 		t.Fatalf("POST /app/export error = %v", err)
@@ -185,6 +191,14 @@ func TestPreviewAndWorkbook(t *testing.T) {
 	) {
 		t.Fatalf("Content-Type = %q", contentType)
 	}
+}
+
+func anchorDayIndex(value string) int {
+	parsed, err := time.Parse(time.DateOnly, value)
+	if err != nil {
+		return 0
+	}
+	return parsed.Day() - 1
 }
 
 func TestExportUsesEditedCalendar(t *testing.T) {
@@ -236,10 +250,11 @@ func TestExportUsesEditedCalendar(t *testing.T) {
 	}
 
 	exportResponse, err := client.PostForm(server.URL+"/app/export", url.Values{
-		"_csrf":       {csrfToken},
-		"anchor_date": {anchorDate},
-		"phase":       {strconv.Itoa(preview.Phase)},
-		"edits":       {string(editedLabels)},
+		"_csrf":              {csrfToken},
+		"anchor_revision_id": {formatID(cycle.RevisionID)},
+		"anchor_date":        {anchorDate},
+		"phase":              {strconv.Itoa(preview.Phase)},
+		"edits":              {string(editedLabels)},
 	})
 	if err != nil {
 		t.Fatalf("POST /app/export error = %v", err)
@@ -400,9 +415,10 @@ func TestEmployeeWheelHidesDuplicatePostsButCyclesRemainActive(t *testing.T) {
 	}
 
 	exportResponse, err := client.PostForm(server.URL+"/app/export", url.Values{
-		"_csrf":       {csrfToken},
-		"anchor_date": {anchorDate.Format(time.DateOnly)},
-		"phase":       {"4"},
+		"_csrf":              {csrfToken},
+		"anchor_revision_id": {formatID(cycle.RevisionID)},
+		"anchor_date":        {anchorDate.Format(time.DateOnly)},
+		"phase":              {"4"},
 	})
 	if err != nil {
 		t.Fatalf("POST duplicate /app/export error = %v", err)
@@ -459,7 +475,7 @@ func TestEmployeeDateWheelDefaultsToToday(t *testing.T) {
 	}
 }
 
-func TestEmployeeSessionIsBoundToOneCycle(t *testing.T) {
+func TestEmployeeSessionIsBoundToAccessGroup(t *testing.T) {
 	t.Parallel()
 
 	server, persistence, client := newTestServer(t)
@@ -479,7 +495,7 @@ func TestEmployeeSessionIsBoundToOneCycle(t *testing.T) {
 		previewRequest{RevisionID: first.RevisionID, AnchorDate: anchorDate, Post: "北闸"},
 	)
 	defer wrongCycle.Body.Close()
-	if wrongCycle.StatusCode != http.StatusConflict {
+	if wrongCycle.StatusCode != http.StatusUnprocessableEntity {
 		body, _ := io.ReadAll(wrongCycle.Body)
 		t.Fatalf("wrong cycle status = %d, body = %s", wrongCycle.StatusCode, body)
 	}
@@ -625,7 +641,7 @@ func TestAdminManagesPublishedCycles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListCycleSummaries() error = %v", err)
 	}
-	if len(cycles) != 1 || cycles[0].RevisionID != first.RevisionID {
+	if len(cycles) != 1 || cycles[0].GroupID != first.RevisionID {
 		t.Fatalf("remaining cycles = %#v", cycles)
 	}
 }
@@ -836,18 +852,25 @@ func TestAdminPublishesCycleUsingParsedNotes(t *testing.T) {
 	if response.StatusCode != http.StatusOK {
 		t.Fatalf("preview status = %d, body = %s", response.StatusCode, body)
 	}
-	if !strings.Contains(string(body), "岗位取自班次备注") ||
-		!strings.Contains(string(body), `name="post_0"`) ||
+	if !strings.Contains(string(body), "周期 1") ||
+		!strings.Contains(string(body), `name="post_0_0"`) ||
 		!strings.Contains(string(body), `value="北闸"`) {
 		t.Fatal("preview did not render the parsed note as an editable post")
 	}
 
 	response, err = client.PostForm(server.URL+"/admin/schedule/publish", url.Values{
-		"_csrf":       {csrfToken},
-		"share_token": {token},
-		"access_code": {"B666"},
-		"export_0":    {"白班"},
-		"post_0":      {"北闸"},
+		"_csrf":            {csrfToken},
+		"timeline_id":      {"0"},
+		"cycle_count":      {"1"},
+		"primary_sequence": {"0"},
+		"timeline_title":   {"测试时间线"},
+		"share_token_0":    {token},
+		"revision_0":       {"0"},
+		"start_0":          {"2026-10-01"},
+		"end_0":            {"2026-10-31"},
+		"access_code":      {"B666"},
+		"export_0_0":       {"白班"},
+		"post_0_0":         {"北闸"},
 	})
 	if err != nil {
 		t.Fatalf("POST /admin/schedule/publish error = %v", err)
@@ -866,7 +889,7 @@ func TestAdminPublishesCycleUsingParsedNotes(t *testing.T) {
 	if len(cycles) != 1 {
 		t.Fatalf("cycle count = %d, want 1", len(cycles))
 	}
-	schedule, err := persistence.ScheduleByRevisionID(context.Background(), cycles[0].RevisionID)
+	schedule, err := persistence.ScheduleByRevisionID(context.Background(), cycles[0].PrimaryRevisionID)
 	if err != nil {
 		t.Fatalf("ScheduleByRevisionID() error = %v", err)
 	}
@@ -900,18 +923,25 @@ func TestAdminPublishesDuplicateParsedPosts(t *testing.T) {
 		t.Fatalf("preview status = %d, body = %s", response.StatusCode, body)
 	}
 	if strings.Contains(string(body), "员工需确认下一个班次") ||
-		strings.Count(string(body), `name="post_`) != 2 {
+		strings.Count(string(body), `name="post_0_`) != 2 {
 		t.Fatalf("preview still contains duplicate confirmation logic: %s", body)
 	}
 
 	response, err = client.PostForm(server.URL+"/admin/schedule/publish", url.Values{
-		"_csrf":       {csrfToken},
-		"share_token": {token},
-		"access_code": {"b666"},
-		"export_0":    {"白班"},
-		"export_1":    {"夜班"},
-		"post_0":      {"东门"},
-		"post_1":      {"东门"},
+		"_csrf":            {csrfToken},
+		"timeline_id":      {"0"},
+		"cycle_count":      {"1"},
+		"primary_sequence": {"0"},
+		"timeline_title":   {"重复备注时间线"},
+		"share_token_0":    {token},
+		"revision_0":       {"0"},
+		"start_0":          {"2026-10-01"},
+		"end_0":            {"2026-10-31"},
+		"access_code":      {"b666"},
+		"export_0_0":       {"白班"},
+		"export_0_1":       {"夜班"},
+		"post_0_0":         {"东门"},
+		"post_0_1":         {"东门"},
 	})
 	if err != nil {
 		t.Fatalf("POST duplicate /admin/schedule/publish error = %v", err)
@@ -933,13 +963,371 @@ func TestAdminPublishesDuplicateParsedPosts(t *testing.T) {
 	if len(cycles) != 1 {
 		t.Fatalf("cycle count = %d, want 1", len(cycles))
 	}
-	schedule, err := persistence.ScheduleByRevisionID(context.Background(), cycles[0].RevisionID)
+	schedule, err := persistence.ScheduleByRevisionID(context.Background(), cycles[0].PrimaryRevisionID)
 	if err != nil {
 		t.Fatalf("ScheduleByRevisionID() error = %v", err)
 	}
 	if schedule.Entries[0].PostText != "东门" || schedule.Entries[1].PostText != "东门" {
 		t.Fatalf("published posts = %q, %q; want duplicate 东门",
 			schedule.Entries[0].PostText, schedule.Entries[1].PostText)
+	}
+}
+
+func TestAdminBatchPreviewRejectsAnyInvalidShare(t *testing.T) {
+	t.Parallel()
+
+	server, persistence, client := newTestServer(t)
+	defer server.Close()
+	loginAsAdmin(t, client, server.URL)
+	csrfToken := sessionCSRF(t, client, persistence, server.URL)
+
+	response, err := client.PostForm(server.URL+"/admin/schedule/preview", url.Values{
+		"_csrf": {csrfToken},
+		"share": {makeTestShare(t) + "\nnot-a-share"},
+	})
+	if err != nil {
+		t.Fatalf("POST batch preview error = %v", err)
+	}
+	defer response.Body.Close()
+	body, err := io.ReadAll(response.Body)
+	if err != nil {
+		t.Fatalf("reading batch preview response: %v", err)
+	}
+	if response.StatusCode != http.StatusUnprocessableEntity ||
+		!strings.Contains(string(body), "第 2 个班表链接无效") {
+		t.Fatalf("batch preview status = %d, body = %s", response.StatusCode, body)
+	}
+}
+
+func TestAdminPublishesParallelCyclesWithoutDateRanges(t *testing.T) {
+	t.Parallel()
+
+	server, persistence, client := newTestServer(t)
+	defer server.Close()
+	loginAsAdmin(t, client, server.URL)
+	csrfToken := sessionCSRF(t, client, persistence, server.URL)
+	token := makeTestShare(t)
+
+	response, err := client.PostForm(server.URL+"/admin/schedule/publish", url.Values{
+		"_csrf":            {csrfToken},
+		"timeline_id":      {"0"},
+		"cycle_count":      {"2"},
+		"primary_sequence": {"0"},
+		"timeline_title":   {"并行周期"},
+		"share_token_0":    {token},
+		"share_token_1":    {token},
+		"revision_0":       {"0"},
+		"revision_1":       {"0"},
+		"start_0":          {"2026-10-01"},
+		"end_0":            {"2026-10-10"},
+		"start_1":          {"2026-10-12"},
+		"end_1":            {"2026-10-31"},
+		"access_code":      {"GAPCODE8"},
+		"export_0_0":       {"白班"},
+		"post_0_0":         {"北闸"},
+		"export_1_0":       {"白班"},
+		"post_1_0":         {"北闸"},
+	})
+	if err != nil {
+		t.Fatalf("POST timeline gap error = %v", err)
+	}
+	defer response.Body.Close()
+	body, err := io.ReadAll(response.Body)
+	if err != nil {
+		t.Fatalf("reading timeline gap response: %v", err)
+	}
+	if response.StatusCode != http.StatusOK || response.Request.URL.Path != "/admin" {
+		t.Fatalf("parallel publish status = %d, body = %s", response.StatusCode, body)
+	}
+	summaries, err := persistence.ListCycleSummaries(context.Background())
+	if err != nil {
+		t.Fatalf("ListCycleSummaries() error = %v", err)
+	}
+	if len(summaries) != 1 || summaries[0].MemberCount != 2 {
+		t.Fatalf("parallel group summaries = %#v", summaries)
+	}
+}
+
+func TestAdminPublishesAndDeletesAppendedTimelineSegment(t *testing.T) {
+	t.Parallel()
+
+	server, persistence, adminClient := newTestServer(t)
+	defer server.Close()
+	loginAsAdmin(t, adminClient, server.URL)
+	adminCSRF := sessionCSRF(t, adminClient, persistence, server.URL)
+
+	firstToken := makeTestShare(t)
+	secondToken := makeTestShareWithCycle(t, []any{
+		[]any{"w", "24班", "00:00", "00:00", "amber", nil, 1, "南门"},
+		[]any{"o", "休息", "00:00", "00:00", "sage", nil, 0},
+	})
+	response, err := adminClient.PostForm(server.URL+"/admin/schedule/preview", url.Values{
+		"_csrf": {adminCSRF},
+		"share": {firstToken + "\n" + secondToken},
+	})
+	if err != nil {
+		t.Fatalf("POST multi-cycle preview error = %v", err)
+	}
+	previewBody, err := io.ReadAll(response.Body)
+	response.Body.Close()
+	if err != nil {
+		t.Fatalf("reading multi-cycle preview: %v", err)
+	}
+	if response.StatusCode != http.StatusOK ||
+		!strings.Contains(string(previewBody), "周期 1") ||
+		!strings.Contains(string(previewBody), "周期 2") ||
+		!strings.Contains(string(previewBody), `name="share_token_1"`) {
+		t.Fatalf("multi-cycle preview status = %d, body = %s",
+			response.StatusCode, previewBody)
+	}
+
+	accessCode := "MULTI85"
+	response, err = adminClient.PostForm(server.URL+"/admin/schedule/publish", url.Values{
+		"_csrf":            {adminCSRF},
+		"timeline_id":      {"0"},
+		"cycle_count":      {"2"},
+		"primary_sequence": {"1"},
+		"timeline_title":   {"跨段考勤"},
+		"share_token_0":    {firstToken},
+		"share_token_1":    {secondToken},
+		"revision_0":       {"0"},
+		"revision_1":       {"0"},
+		"start_0":          {"2026-10-01"},
+		"end_0":            {"2026-10-15"},
+		"start_1":          {"2026-10-16"},
+		"end_1":            {"2026-10-31"},
+		"access_code":      {accessCode},
+		"export_0_0":       {"白班"},
+		"post_0_0":         {"北闸"},
+		"export_1_0":       {"24班"},
+		"post_1_0":         {"南门"},
+	})
+	if err != nil {
+		t.Fatalf("POST multi-cycle publish error = %v", err)
+	}
+	response.Body.Close()
+	if response.StatusCode != http.StatusOK || response.Request.URL.Path != "/admin" {
+		t.Fatalf("multi-cycle publish path = %q, status = %d",
+			response.Request.URL.Path, response.StatusCode)
+	}
+
+	summaries, err := persistence.ListCycleSummaries(context.Background())
+	if err != nil {
+		t.Fatalf("ListCycleSummaries() error = %v", err)
+	}
+	if len(summaries) != 1 || summaries[0].MemberCount != 2 {
+		t.Fatalf("timeline summaries = %#v", summaries)
+	}
+	timeline, err := persistence.TimelineByOwnerRevision(
+		context.Background(),
+		summaries[0].GroupID,
+	)
+	if err != nil {
+		t.Fatalf("TimelineByOwnerRevision() error = %v", err)
+	}
+	if len(timeline.Segments) != 2 {
+		t.Fatalf("segment count = %d, want 2", len(timeline.Segments))
+	}
+
+	response, err = adminClient.PostForm(server.URL+"/admin/schedule/preview", url.Values{
+		"_csrf":       {adminCSRF},
+		"timeline_id": {strconv.FormatInt(timeline.GroupID, 10)},
+	})
+	if err != nil {
+		t.Fatalf("POST existing timeline preview error = %v", err)
+	}
+	existingPreview, err := io.ReadAll(response.Body)
+	response.Body.Close()
+	if err != nil {
+		t.Fatalf("reading existing timeline preview: %v", err)
+	}
+	segmentDeletePath := fmt.Sprintf(
+		"/admin/groups/%d/segments/%d/delete",
+		timeline.GroupID,
+		timeline.Segments[1].RevisionID,
+	)
+	if response.StatusCode != http.StatusOK ||
+		!strings.Contains(string(existingPreview), segmentDeletePath) ||
+		strings.Count(string(existingPreview), `data-confirm-segment-delete`) != 2 {
+		t.Fatalf("existing timeline preview status = %d, body = %s",
+			response.StatusCode, existingPreview)
+	}
+
+	employeeJar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatalf("cookiejar.New() error = %v", err)
+	}
+	employeeClient := &http.Client{Jar: employeeJar}
+	loginAsEmployee(t, employeeClient, server.URL, accessCode)
+	employeeCSRF := sessionCSRF(t, employeeClient, persistence, server.URL)
+
+	previewHTTPResponse := previewAsEmployee(
+		t,
+		employeeClient,
+		server.URL,
+		employeeCSRF,
+		previewRequest{
+			RevisionID: timeline.Segments[1].RevisionID,
+			AnchorDate: "2026-10-16",
+			Post:       "南门",
+		},
+	)
+	var crossSegmentPreview previewResponse
+	if err := json.NewDecoder(previewHTTPResponse.Body).Decode(&crossSegmentPreview); err != nil {
+		previewHTTPResponse.Body.Close()
+		t.Fatalf("decoding cross-segment preview: %v", err)
+	}
+	previewHTTPResponse.Body.Close()
+	if previewHTTPResponse.StatusCode != http.StatusOK ||
+		len(crossSegmentPreview.Days) != 31 ||
+		crossSegmentPreview.Days[15].Label != "24班" {
+		t.Fatalf("cross-segment preview = %#v, status = %d",
+			crossSegmentPreview, previewHTTPResponse.StatusCode)
+	}
+
+	exportResponse, err := employeeClient.PostForm(server.URL+"/app/export", url.Values{
+		"_csrf":              {employeeCSRF},
+		"anchor_revision_id": {formatID(timeline.Segments[1].RevisionID)},
+		"anchor_date":        {"2026-10-16"},
+		"phase":              {strconv.Itoa(crossSegmentPreview.Phase)},
+	})
+	if err != nil {
+		t.Fatalf("POST cross-segment export error = %v", err)
+	}
+	if exportResponse.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(exportResponse.Body)
+		exportResponse.Body.Close()
+		t.Fatalf("cross-segment export status = %d, body = %s",
+			exportResponse.StatusCode, body)
+	}
+	workbook, err := excelize.OpenReader(exportResponse.Body)
+	exportResponse.Body.Close()
+	if err != nil {
+		t.Fatalf("excelize.OpenReader() error = %v", err)
+	}
+	shift16, err := workbook.GetCellValue("考勤", "P1")
+	workbook.Close()
+	if err != nil {
+		t.Fatalf("GetCellValue(P1) error = %v", err)
+	}
+	if shift16 != "24班" {
+		t.Fatalf("P1 = %q, want 24班", shift16)
+	}
+
+	deleteURL := fmt.Sprintf(
+		"%s/admin/groups/%d/segments/%d/delete",
+		server.URL,
+		timeline.GroupID,
+		timeline.Segments[1].RevisionID,
+	)
+	response, err = adminClient.PostForm(deleteURL, url.Values{
+		"_csrf": {adminCSRF},
+	})
+	if err != nil {
+		t.Fatalf("POST timeline segment delete error = %v", err)
+	}
+	response.Body.Close()
+	if response.StatusCode != http.StatusOK ||
+		response.Request.URL.Query().Get("notice") != "timeline_segment_deleted" {
+		t.Fatalf("segment delete final URL = %s, status = %d",
+			response.Request.URL.String(), response.StatusCode)
+	}
+
+	updated, err := persistence.TimelineByOwnerRevision(
+		context.Background(),
+		timeline.GroupID,
+	)
+	if err != nil {
+		t.Fatalf("TimelineByOwnerRevision() after delete error = %v", err)
+	}
+	if len(updated.Segments) != 1 ||
+		updated.Segments[0].Schedule.Entries[0].PostText != "北闸" {
+		t.Fatalf("timeline after deletion = %#v", updated.Segments)
+	}
+
+	response, err = employeeClient.Get(server.URL + "/app")
+	if err != nil {
+		t.Fatalf("GET /app after segment delete error = %v", err)
+	}
+	response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("employee session after segment delete status = %d", response.StatusCode)
+	}
+
+	response = previewAsEmployee(
+		t,
+		employeeClient,
+		server.URL,
+		employeeCSRF,
+		previewRequest{
+			RevisionID: timeline.Segments[1].RevisionID,
+			AnchorDate: "2026-10-20",
+			Post:       "南门",
+		},
+	)
+	body, err := io.ReadAll(response.Body)
+	response.Body.Close()
+	if err != nil {
+		t.Fatalf("reading deleted anchor preview: %v", err)
+	}
+	if response.StatusCode != http.StatusUnprocessableEntity ||
+		!strings.Contains(string(body), "无法唯一定位") {
+		t.Fatalf("deleted anchor status = %d, body = %s", response.StatusCode, body)
+	}
+
+	ownerDeleteURL := fmt.Sprintf(
+		"%s/admin/groups/%d/segments/%d/delete",
+		server.URL,
+		timeline.GroupID,
+		timeline.GroupID,
+	)
+	response, err = adminClient.PostForm(ownerDeleteURL, url.Values{
+		"_csrf": {adminCSRF},
+	})
+	if err != nil {
+		t.Fatalf("POST owner segment delete error = %v", err)
+	}
+	body, err = io.ReadAll(response.Body)
+	response.Body.Close()
+	if err != nil {
+		t.Fatalf("reading owner segment delete response: %v", err)
+	}
+	if response.StatusCode != http.StatusConflict ||
+		!strings.Contains(string(body), "至少需要保留一个周期") {
+		t.Fatalf("owner delete status = %d, body = %s", response.StatusCode, body)
+	}
+
+	response, err = adminClient.PostForm(deleteURL, url.Values{})
+	if err != nil {
+		t.Fatalf("POST delete without CSRF error = %v", err)
+	}
+	response.Body.Close()
+	if response.StatusCode != http.StatusBadRequest {
+		t.Fatalf("delete without CSRF status = %d, want 400", response.StatusCode)
+	}
+
+	foreign := publishTestCycle(
+		t,
+		persistence,
+		"FORGED8",
+		"其他时间线",
+		"其他岗位",
+	)
+	forgedURL := fmt.Sprintf(
+		"%s/admin/groups/%d/segments/%d/delete",
+		server.URL,
+		timeline.GroupID,
+		foreign.RevisionID,
+	)
+	response, err = adminClient.PostForm(forgedURL, url.Values{
+		"_csrf": {adminCSRF},
+	})
+	if err != nil {
+		t.Fatalf("POST forged segment delete error = %v", err)
+	}
+	response.Body.Close()
+	if response.StatusCode != http.StatusNotFound {
+		t.Fatalf("forged segment delete status = %d, want 404", response.StatusCode)
 	}
 }
 

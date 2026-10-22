@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	schemaVersion = 4
+	schemaVersion = 6
 	driverName    = "sqlite"
 )
 
@@ -29,6 +29,10 @@ var (
 	ErrNotConfigured = errors.New("store: not configured")
 	// ErrAccessCodeExists means an access code is already assigned.
 	ErrAccessCodeExists = errors.New("store: access code already exists")
+	// ErrLastTimelineSegment means a group must retain at least one cycle.
+	ErrLastTimelineSegment = errors.New("store: schedule group must retain one cycle")
+	// ErrTimelineOwnerSegment is retained for older callers.
+	ErrTimelineOwnerSegment = ErrLastTimelineSegment
 )
 
 //go:embed migrations/*.sql
@@ -217,7 +221,7 @@ func (s *Store) CreateSession(ctx context.Context, session domain.Session) error
 		session.TokenHash,
 		session.Role,
 		session.CSRFToken,
-		session.ScheduleRevisionID,
+		session.ScheduleGroupID,
 		session.AccessCodeVersion,
 		session.CreatedAt.Unix(),
 		session.ExpiresAt.Unix(),
@@ -248,7 +252,7 @@ func (s *Store) Session(ctx context.Context, tokenHash string) (domain.Session, 
 	).Scan(
 		&session.Role,
 		&session.CSRFToken,
-		&session.ScheduleRevisionID,
+		&session.ScheduleGroupID,
 		&session.AccessCodeVersion,
 		&createdAt,
 		&expiresAt,
@@ -345,6 +349,8 @@ func (s *Store) initialize(ctx context.Context) error {
 		"migrations/002_cycles.sql",
 		"migrations/003_cycle_management.sql",
 		"migrations/004_duplicate_posts.sql",
+		"migrations/005_timelines.sql",
+		"migrations/006_parallel_groups.sql",
 	}
 	for targetVersion := version + 1; targetVersion <= schemaVersion; targetVersion++ {
 		sqlBytes, err := fs.ReadFile(migrationFS, migrations[targetVersion-1])

@@ -34,13 +34,13 @@ const (
 // Session is an authenticated browser session. TokenHash is a SHA-256 digest
 // of the opaque cookie value; the raw token is never stored.
 type Session struct {
-	TokenHash          string
-	Role               Role
-	CSRFToken          string
-	ScheduleRevisionID int64
-	AccessCodeVersion  int64
-	CreatedAt          time.Time
-	ExpiresAt          time.Time
+	TokenHash         string
+	Role              Role
+	CSRFToken         string
+	ScheduleGroupID   int64
+	AccessCodeVersion int64
+	CreatedAt         time.Time
+	ExpiresAt         time.Time
 }
 
 // Entry is one phase in the repeating duty cycle.
@@ -67,6 +67,30 @@ type Schedule struct {
 	Entries      []Entry
 }
 
+// TimelineSegment is one independently calculated immutable cycle in a group.
+type TimelineSegment struct {
+	RevisionID int64
+	Sequence   int
+	Title      string
+	Schedule   Schedule
+}
+
+// ScheduleTimeline is a set of parallel cycles behind one access code. Every
+// cycle is calculated from day one through the end of the current month.
+type ScheduleTimeline struct {
+	GroupID           int64
+	Title             string
+	Timezone          string
+	PrimaryRevisionID int64
+	Active            bool
+	Segments          []TimelineSegment
+}
+
+// TimelineSegmentPlan is one new immutable schedule to append to a group.
+type TimelineSegmentPlan struct {
+	Schedule Schedule
+}
+
 // AdminAccount is the single configured administrator login.
 type AdminAccount struct {
 	ID           int64
@@ -77,7 +101,7 @@ type AdminAccount struct {
 
 // AccessCodeRecord is the credential and usage metadata for one cycle.
 type AccessCodeRecord struct {
-	RevisionID      int64
+	GroupID         int64
 	Active          bool
 	CodeHash        string
 	CodeLookup      string
@@ -90,24 +114,26 @@ type AccessCodeRecord struct {
 
 // CycleSummary is one published cycle and its access-code statistics.
 type CycleSummary struct {
-	RevisionID      int64
-	RevisionNo      int64
-	Title           string
-	Timezone        string
-	PhaseCount      int
-	PublishedAt     time.Time
-	UpdatedAt       time.Time
-	Active          bool
-	CodeVersion     int64
-	GenerationCount int64
-	UseCount        int64
-	LastUsedAt      *time.Time
+	GroupID           int64
+	PrimaryRevisionID int64
+	Title             string
+	Timezone          string
+	PhaseCount        int
+	PublishedAt       time.Time
+	UpdatedAt         time.Time
+	Active            bool
+	CodeVersion       int64
+	GenerationCount   int64
+	UseCount          int64
+	LastUsedAt        *time.Time
+	MemberCount       int
 }
 
 // DayAttendance is one day in the current-month preview and workbook.
 type DayAttendance struct {
-	Day   int
-	Label ExportLabel
+	Day      int
+	Label    ExportLabel
+	PostText string
 }
 
 // MonthAttendance is a complete calendar month for one employee phase.
@@ -116,4 +142,35 @@ type MonthAttendance struct {
 	Month        time.Month
 	FirstWeekday time.Weekday
 	Days         []DayAttendance
+}
+
+// CycleMonthAttendance is one parallel cycle's full current-month result.
+type CycleMonthAttendance struct {
+	RevisionID int64
+	Title      string
+	IsPrimary  bool
+	Days       []DayAttendance
+}
+
+// MergedMonthAttendance combines parallel cycles. Days always use the primary
+// cycle; Conflicts lists dates where any secondary cycle produced another label.
+type MergedMonthAttendance struct {
+	MonthAttendance
+	PrimaryRevisionID int64
+	Cycles            []CycleMonthAttendance
+	Conflicts         []AttendanceConflict
+}
+
+// AttendanceConflict describes one day where parallel cycles disagree.
+type AttendanceConflict struct {
+	Day    int
+	Values []CycleDayValue
+}
+
+// CycleDayValue is one cycle's result on a conflicting day.
+type CycleDayValue struct {
+	RevisionID int64
+	Title      string
+	Label      ExportLabel
+	IsPrimary  bool
 }

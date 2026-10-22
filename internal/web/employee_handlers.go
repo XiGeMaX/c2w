@@ -18,14 +18,22 @@ import (
 
 type employeePageData struct {
 	pageData
-	RevisionID     int64
-	RevisionNo     int64
-	CycleTitle     string
-	MonthTitle     string
-	TodayDate      string
-	PostOptions    []employeePostOption
-	ConfusingPosts []string
-	HasSchedule    bool
+	GroupID            int64
+	PrimaryRevisionID  int64
+	SelectedRevisionID int64
+	CycleTitle         string
+	MonthTitle         string
+	TodayDate          string
+	CycleOptions       []employeeCycleOption
+	PostOptions        []employeePostOption
+	ConfusingPosts     []string
+	HasSchedule        bool
+}
+
+type employeeCycleOption struct {
+	RevisionID int64
+	Title      string
+	IsPrimary  bool
 }
 
 type employeePostOption struct {
@@ -40,19 +48,42 @@ type previewRequest struct {
 }
 
 type previewResponse struct {
-	RevisionID   int64        `json:"revisionId"`
-	Phase        int          `json:"phase,omitempty"`
-	Year         int          `json:"year,omitempty"`
-	Month        int          `json:"month,omitempty"`
-	MonthTitle   string       `json:"monthTitle,omitempty"`
-	FirstWeekday int          `json:"firstWeekday,omitempty"`
-	Days         []previewDay `json:"days,omitempty"`
-	CopyText     string       `json:"copyText,omitempty"`
+	RevisionID        int64             `json:"revisionId"`
+	PrimaryRevisionID int64             `json:"primaryRevisionId"`
+	Phase             int               `json:"phase,omitempty"`
+	Year              int               `json:"year,omitempty"`
+	Month             int               `json:"month,omitempty"`
+	MonthTitle        string            `json:"monthTitle,omitempty"`
+	FirstWeekday      int               `json:"firstWeekday,omitempty"`
+	Days              []previewDay      `json:"days,omitempty"`
+	Cycles            []previewCycle    `json:"cycles,omitempty"`
+	Conflicts         []previewConflict `json:"conflicts,omitempty"`
+	CopyText          string            `json:"copyText,omitempty"`
 }
 
 type previewDay struct {
 	Day   int    `json:"day"`
 	Label string `json:"label"`
+	Post  string `json:"post,omitempty"`
+}
+
+type previewCycle struct {
+	RevisionID int64        `json:"revisionId"`
+	Title      string       `json:"title"`
+	IsPrimary  bool         `json:"isPrimary"`
+	Days       []previewDay `json:"days"`
+}
+
+type previewConflict struct {
+	Day    int            `json:"day"`
+	Values []previewValue `json:"values"`
+}
+
+type previewValue struct {
+	RevisionID int64  `json:"revisionId"`
+	Title      string `json:"title"`
+	Label      string `json:"label"`
+	IsPrimary  bool   `json:"isPrimary"`
 }
 
 const maximumExportEditsLength = 4096
@@ -98,7 +129,7 @@ func applyAttendanceEdits(attendance *domain.MonthAttendance, raw string) error 
 
 func (s *Server) handleEmployeePage(w http.ResponseWriter, r *http.Request) {
 	session, _ := currentSession(r.Context())
-	current, err := s.store.ScheduleByRevisionID(r.Context(), session.ScheduleRevisionID)
+	current, err := s.store.TimelineByOwnerRevision(r.Context(), session.ScheduleGroupID)
 	data := employeePageData{
 		pageData: pageData{
 			Title:     "本月班表",
@@ -126,20 +157,52 @@ func (s *Server) handleEmployeePage(w http.ResponseWriter, r *http.Request) {
 	}
 	today := s.now().In(location)
 	data.HasSchedule = true
-	data.RevisionID = current.RevisionID
-	data.RevisionNo = current.RevisionNo
+	data.GroupID = current.GroupID
+	data.PrimaryRevisionID = current.PrimaryRevisionID
 	data.CycleTitle = current.Title
 	data.MonthTitle = today.Format("2006年1月")
 	data.Title = data.MonthTitle + "考勤预览"
 	data.TodayDate = today.Format(time.DateOnly)
+	data.SelectedRevisionID = current.PrimaryRevisionID
+	for _, segment := range current.Segments {
+		option := employeeCycleOption{
+			RevisionID: segment.RevisionID,
+			Title:      segment.Title,
+			IsPrimary:  segment.RevisionID == current.PrimaryRevisionID,
+		}
+		data.CycleOptions = append(data.CycleOptions, option)
+	}
+	if requested, parseErr := strconv.ParseInt(r.URL.Query().Get("cycle"), 10, 64); parseErr == nil {
+		for _, option := range data.CycleOptions {
+			if option.RevisionID == requested {
+				data.SelectedRevisionID = requested
+				break
+			}
+		}
+	}
+	for _, segment := range current.Segments {
+		if segment.RevisionID != data.SelectedRevisionID {
+			continue
+		}
+		data.PostOptions, data.ConfusingPosts = buildEmployeePostOptions(segment.Schedule)
+		break
+	}
+
+	s.render(w, http.StatusOK, "employee.html", data)
+}
+
+func buildEmployeePostOptions(
+	current domain.Schedule,
+) ([]employeePostOption, []string) {
 	postLabels := make(map[string]map[domain.ExportLabel]struct{})
-	postCounts := make(map[string]int)
 	postOrder := make([]string, 0, len(current.Entries))
+	ambiguous := make(map[string]bool)
+
+	postCounts := make(map[string]int)
 	for _, entry := range current.Entries {
 		if entry.Kind != domain.ShiftWork {
 			continue
 		}
-
 		if _, exists := postLabels[entry.PostText]; !exists {
 			postLabels[entry.PostText] = make(map[domain.ExportLabel]struct{})
 			postOrder = append(postOrder, entry.PostText)
@@ -147,12 +210,17 @@ func (s *Server) handleEmployeePage(w http.ResponseWriter, r *http.Request) {
 		postLabels[entry.PostText][entry.ExportLabel] = struct{}{}
 		postCounts[entry.PostText]++
 	}
-	data.PostOptions = make([]employeePostOption, 0, len(postOrder))
-	data.ConfusingPosts = make([]string, 0)
+	for post, count := range postCounts {
+		if count > 1 {
+			ambiguous[post] = true
+		}
+	}
+
+	options := make([]employeePostOption, 0, len(postOrder))
+	confusing := make([]string, 0)
 	for _, post := range postOrder {
-		// Posts used by more than one phase cannot identify a unique anchor.
-		if postCounts[post] != 1 {
-			data.ConfusingPosts = append(data.ConfusingPosts, post)
+		if ambiguous[post] {
+			confusing = append(confusing, post)
 			continue
 		}
 		label := "多个班次"
@@ -161,13 +229,13 @@ func (s *Server) handleEmployeePage(w http.ResponseWriter, r *http.Request) {
 				label = string(onlyLabel)
 			}
 		}
-		data.PostOptions = append(data.PostOptions, employeePostOption{
+		options = append(options, employeePostOption{
 			Post:  post,
 			Label: label,
 		})
 	}
 
-	s.render(w, http.StatusOK, "employee.html", data)
+	return options, confusing
 }
 
 func (s *Server) handlePreview(w http.ResponseWriter, r *http.Request) {
@@ -183,7 +251,7 @@ func (s *Server) handlePreview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	current, err := s.store.ScheduleByRevisionID(r.Context(), session.ScheduleRevisionID)
+	current, err := s.store.TimelineByOwnerRevision(r.Context(), session.ScheduleGroupID)
 	if errors.Is(err, store.ErrNotFound) {
 		writeJSONError(w, http.StatusConflict, "管理员尚未发布班表")
 		return
@@ -192,24 +260,30 @@ func (s *Server) handlePreview(w http.ResponseWriter, r *http.Request) {
 		internalError(s.logger, w, r, err)
 		return
 	}
-	if request.RevisionID != current.RevisionID {
-		writeJSONError(w, http.StatusConflict, "班表已更新，请重新定位")
-		return
-	}
-
-	phase, err := schedule.FindWorkPhase(current, request.Post)
-	if err != nil {
-		writeJSONError(w, http.StatusUnprocessableEntity, "该岗位无法唯一定位，请重新选择")
-		return
-	}
-
 	anchorDate, err := schedule.ParseAnchorDate(request.AnchorDate, current.Timezone)
 	if err != nil {
 		writeJSONError(w, http.StatusUnprocessableEntity, "上班日期格式不正确")
 		return
 	}
 
-	attendance, err := schedule.CalculateCurrentMonth(current, anchorDate, phase, s.now())
+	phase, err := schedule.ResolveTimelinePhase(
+		current,
+		request.RevisionID,
+		request.Post,
+		anchorDate,
+	)
+	if err != nil {
+		writeJSONError(w, http.StatusUnprocessableEntity, "该岗位无法唯一定位，请重新选择")
+		return
+	}
+
+	attendance, err := schedule.CalculateParallelGroupMonth(
+		current,
+		request.RevisionID,
+		anchorDate,
+		phase,
+		s.now(),
+	)
 	if err != nil {
 		writeJSONError(w, http.StatusUnprocessableEntity, err.Error())
 		return
@@ -221,19 +295,56 @@ func (s *Server) handlePreview(w http.ResponseWriter, r *http.Request) {
 		days[index] = previewDay{
 			Day:   day.Day,
 			Label: string(day.Label),
+			Post:  day.PostText,
 		}
 		copyCells[index] = string(day.Label)
 	}
+	cycles := make([]previewCycle, len(attendance.Cycles))
+	for cycleIndex, cycle := range attendance.Cycles {
+		cycleDays := make([]previewDay, len(cycle.Days))
+		for dayIndex, day := range cycle.Days {
+			cycleDays[dayIndex] = previewDay{
+				Day:   day.Day,
+				Label: string(day.Label),
+				Post:  day.PostText,
+			}
+		}
+		cycles[cycleIndex] = previewCycle{
+			RevisionID: cycle.RevisionID,
+			Title:      cycle.Title,
+			IsPrimary:  cycle.IsPrimary,
+			Days:       cycleDays,
+		}
+	}
+	conflicts := make([]previewConflict, len(attendance.Conflicts))
+	for conflictIndex, conflict := range attendance.Conflicts {
+		values := make([]previewValue, len(conflict.Values))
+		for valueIndex, value := range conflict.Values {
+			values[valueIndex] = previewValue{
+				RevisionID: value.RevisionID,
+				Title:      value.Title,
+				Label:      string(value.Label),
+				IsPrimary:  value.IsPrimary,
+			}
+		}
+		conflicts[conflictIndex] = previewConflict{
+			Day:    conflict.Day,
+			Values: values,
+		}
+	}
 
 	writeJSON(w, http.StatusOK, previewResponse{
-		RevisionID:   current.RevisionID,
-		Phase:        phase,
-		Year:         attendance.Year,
-		Month:        int(attendance.Month),
-		MonthTitle:   time.Date(attendance.Year, attendance.Month, 1, 0, 0, 0, 0, time.UTC).Format("2006年1月"),
-		FirstWeekday: int(attendance.FirstWeekday),
-		Days:         days,
-		CopyText:     strings.Join(copyCells, "\t"),
+		RevisionID:        request.RevisionID,
+		PrimaryRevisionID: attendance.PrimaryRevisionID,
+		Phase:             phase,
+		Year:              attendance.Year,
+		Month:             int(attendance.Month),
+		MonthTitle:        time.Date(attendance.Year, attendance.Month, 1, 0, 0, 0, 0, time.UTC).Format("2006年1月"),
+		FirstWeekday:      int(attendance.FirstWeekday),
+		Days:              days,
+		Cycles:            cycles,
+		Conflicts:         conflicts,
+		CopyText:          strings.Join(copyCells, "\t"),
 	})
 }
 
@@ -248,7 +359,7 @@ func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	current, err := s.store.ScheduleByRevisionID(r.Context(), session.ScheduleRevisionID)
+	current, err := s.store.TimelineByOwnerRevision(r.Context(), session.ScheduleGroupID)
 	if errors.Is(err, store.ErrNotFound) {
 		s.renderError(w, r, http.StatusConflict, "管理员尚未发布班表")
 		return
@@ -261,14 +372,11 @@ func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
 	phaseValue := strings.TrimSpace(r.FormValue("phase"))
 	var phase int
 	if phaseValue == "" {
-		phase, err = schedule.FindWorkPhase(current, r.FormValue("post"))
-		if err != nil {
-			s.renderError(w, r, http.StatusUnprocessableEntity, "岗位不属于当前班表")
-			return
-		}
+		s.renderError(w, r, http.StatusUnprocessableEntity, "锚点位置不正确，请重新定位")
+		return
 	} else {
 		phase, err = strconv.Atoi(phaseValue)
-		if err != nil || phase < 0 || phase >= len(current.Entries) {
+		if err != nil || phase < 0 {
 			s.renderError(w, r, http.StatusUnprocessableEntity, "锚点位置不正确，请重新定位")
 			return
 		}
@@ -280,17 +388,33 @@ func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	attendance, err := schedule.CalculateCurrentMonth(current, anchorDate, phase, s.now())
+	anchorRevisionID, err := strconv.ParseInt(
+		strings.TrimSpace(r.FormValue("anchor_revision_id")),
+		10,
+		64,
+	)
+	if err != nil || anchorRevisionID <= 0 {
+		s.renderError(w, r, http.StatusUnprocessableEntity, "定位周期不正确，请重新定位")
+		return
+	}
+
+	attendance, err := schedule.CalculateParallelGroupMonth(
+		current,
+		anchorRevisionID,
+		anchorDate,
+		phase,
+		s.now(),
+	)
 	if err != nil {
 		s.renderError(w, r, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
-	if err := applyAttendanceEdits(&attendance, r.FormValue("edits")); err != nil {
+	if err := applyAttendanceEdits(&attendance.MonthAttendance, r.FormValue("edits")); err != nil {
 		s.renderError(w, r, http.StatusUnprocessableEntity, "编辑后的班次格式不正确，请刷新后重试")
 		return
 	}
 
-	workbook, err := export.MonthWorkbook(attendance)
+	workbook, err := export.MonthWorkbook(attendance.MonthAttendance)
 	if err != nil {
 		internalError(s.logger, w, r, err)
 		return

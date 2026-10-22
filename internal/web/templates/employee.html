@@ -3,8 +3,9 @@
   class="employee-stage"
   id="employee-app"
   data-has-schedule="{{.HasSchedule}}"
-  data-revision="{{.RevisionID}}"
-  data-revision-no="{{.RevisionNo}}"
+  data-group="{{.GroupID}}"
+  data-primary-revision="{{.PrimaryRevisionID}}"
+  data-revision="{{.SelectedRevisionID}}"
   data-month-title="{{.MonthTitle}}"
 >
   <section class="anchor-panel" id="anchor-panel" aria-labelledby="anchor-title">
@@ -20,6 +21,18 @@
     </div>
     {{else}}
     <form id="anchor-form" class="anchor-form" novalidate>
+      {{if gt (len .CycleOptions) 1}}
+      <div class="anchor-cycle-field">
+        <label class="field-label" for="anchor-cycle">定位周期</label>
+        <select class="field-input" id="anchor-cycle">
+          {{range .CycleOptions}}
+          <option value="{{.RevisionID}}" {{if eq .RevisionID $.SelectedRevisionID}}selected{{end}}>
+            {{.Title}}{{if .IsPrimary}} · 主周期{{end}}
+          </option>
+          {{end}}
+        </select>
+      </div>
+      {{end}}
       <div class="anchor-rail">
         <div class="anchor-stop" data-stop="date">
           <span class="anchor-node" aria-hidden="true"></span>
@@ -140,6 +153,17 @@
       </p>
     </div>
 
+    <div class="cycle-conflicts" id="cycle-conflicts" role="status" hidden>
+      <div>
+        <strong id="cycle-conflicts-title"></strong>
+        <p id="cycle-conflicts-summary"></p>
+      </div>
+      <details id="cycle-conflicts-details">
+        <summary>查看冲突日期</summary>
+        <ul id="cycle-conflict-list"></ul>
+      </details>
+    </div>
+
     <div class="calendar-shell" id="calendar-shell" aria-busy="true">
       <div class="calendar-weekdays" aria-hidden="true">
         <span>日</span><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span>
@@ -178,6 +202,7 @@
 
     <form class="export-form" id="export-form" method="post" action="/app/export">
       <input type="hidden" name="_csrf" value="{{.CSRFToken}}">
+      <input type="hidden" name="anchor_revision_id" id="export-anchor-revision">
       <input type="hidden" name="anchor_date" id="export-anchor-date">
       <input type="hidden" name="phase" id="export-phase">
       <input type="hidden" name="edits" id="export-edits">

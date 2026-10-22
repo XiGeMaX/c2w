@@ -91,19 +91,19 @@ func (s *Server) handleAccessLogin(w http.ResponseWriter, r *http.Request) {
 
 	expiresAt := s.now().Add(employeeSessionDuration)
 	session := domain.Session{
-		TokenHash:          hashOpaqueToken(sessionToken),
-		Role:               domain.RoleEmployee,
-		CSRFToken:          csrfToken,
-		ScheduleRevisionID: access.RevisionID,
-		AccessCodeVersion:  access.Version,
-		CreatedAt:          s.now().UTC(),
-		ExpiresAt:          expiresAt.UTC(),
+		TokenHash:         hashOpaqueToken(sessionToken),
+		Role:              domain.RoleEmployee,
+		CSRFToken:         csrfToken,
+		ScheduleGroupID:   access.GroupID,
+		AccessCodeVersion: access.Version,
+		CreatedAt:         s.now().UTC(),
+		ExpiresAt:         expiresAt.UTC(),
 	}
 	if err := s.store.CreateSession(r.Context(), session); err != nil {
 		internalError(s.logger, w, r, err)
 		return
 	}
-	if err := s.store.RecordAccessCodeUse(r.Context(), access.RevisionID); err != nil {
+	if err := s.store.RecordAccessCodeUse(r.Context(), access.GroupID); err != nil {
 		s.logger.WarnContext(r.Context(), "recording access code use failed", "error", err)
 	}
 
@@ -284,6 +284,8 @@ func noticeText(code string) string {
 		return "管理员用户名已更新"
 	case "schedule_published":
 		return "新周期已发布"
+	case "timeline_segment_deleted":
+		return "周期已删除，其他周期与访问码保持不变"
 	case "cycle_code_updated":
 		return "周期访问码已更新"
 	case "cycle_renamed":

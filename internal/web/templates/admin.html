@@ -28,8 +28,8 @@
 
   <section class="admin-section admin-section-wide" aria-labelledby="publish-heading">
     <header>
-      <h2 id="publish-heading">发布新周期</h2>
-      <p>粘贴 Sloop 分享链接。解析和发布都不会联网。</p>
+      <h2 id="publish-heading">新建并行周期组</h2>
+      <p>每行粘贴一个 Sloop 分享链接，可一次解析多个独立周期，并在下一步指定主周期。</p>
     </header>
     <form method="post" action="/admin/schedule/preview" class="stack-form publish-intake">
       <input type="hidden" name="_csrf" value="{{.CSRFToken}}">
@@ -49,7 +49,7 @@
   <section class="admin-section admin-section-wide" aria-labelledby="cycles-heading">
     <header>
       <h2 id="cycles-heading">已发布周期</h2>
-      <p>每个访问码只进入对应的一个周期。</p>
+      <p>一个访问码进入一个并行周期组；每个周期独立按整月计算，删除周期不会影响其他周期。</p>
     </header>
 
     {{if .Cycles}}
@@ -92,7 +92,7 @@
         class="cycle-item {{if not .Active}}is-disabled{{end}}"
         data-cycle-state="{{if .Active}}active{{else}}disabled{{end}}"
         data-cycle-search="{{.Title}}"
-        data-cycle-order="{{.RevisionID}}"
+        data-cycle-order="{{.GroupID}}"
         data-cycle-uses="{{.UseCount}}"
       >
         <div class="cycle-summary-row">
@@ -103,8 +103,8 @@
                 {{if .Active}}使用中{{else}}已停用{{end}}
               </span>
             </div>
-            <p class="cycle-kicker">周期 {{.RevisionNo}} · {{.Timezone}}</p>
-            <p class="cycle-meta">{{.PhaseCount}} 项 · 发布于 {{.PublishedAt}}</p>
+            <p class="cycle-kicker">周期组 {{.GroupID}} · {{.Timezone}}</p>
+            <p class="cycle-meta">{{.MemberCount}} 个周期 · 主周期 {{.PhaseCount}} 项 · 同日并行计算</p>
           </div>
 
           <dl class="cycle-stats">
@@ -131,19 +131,34 @@
             type="button"
             data-cycle-toggle
             aria-expanded="false"
-            aria-controls="cycle-control-{{.RevisionID}}"
+            aria-controls="cycle-control-{{.GroupID}}"
           >管理</button>
         </div>
 
-          <div class="cycle-manage-panel" id="cycle-control-{{.RevisionID}}" hidden>
+          <div class="cycle-manage-panel" id="cycle-control-{{.GroupID}}" hidden>
             <div class="cycle-edit-grid">
-              <form method="post" action="/admin/cycles/{{.RevisionID}}/rename" class="stack-form">
+              <form method="post" action="/admin/schedule/preview" class="stack-form cycle-timeline-form">
                 <input type="hidden" name="_csrf" value="{{$.CSRFToken}}">
-                <label class="field-label" for="cycle-title-{{.RevisionID}}">周期名称</label>
+                <input type="hidden" name="timeline_id" value="{{.GroupID}}">
+                <label class="field-label" for="cycle-update-{{.GroupID}}">周期组更新</label>
+                <textarea
+                  class="field-input share-input"
+                  id="cycle-update-{{.GroupID}}"
+                  name="share"
+                  rows="3"
+                  placeholder="可留空只调整主周期；每行一个追加周期"
+                  spellcheck="false"
+                ></textarea>
+                <button class="secondary-button" type="submit">查看周期组 / 调整主周期</button>
+              </form>
+
+              <form method="post" action="/admin/cycles/{{.GroupID}}/rename" class="stack-form">
+                <input type="hidden" name="_csrf" value="{{$.CSRFToken}}">
+                <label class="field-label" for="cycle-title-{{.GroupID}}">周期组名称</label>
                 <div class="inline-field">
                   <input
                     class="field-input"
-                    id="cycle-title-{{.RevisionID}}"
+                    id="cycle-title-{{.GroupID}}"
                     name="title"
                     value="{{.Title}}"
                     minlength="1"
@@ -155,13 +170,13 @@
                 </div>
               </form>
 
-              <form method="post" action="/admin/cycles/{{.RevisionID}}/access-code" class="stack-form">
+              <form method="post" action="/admin/cycles/{{.GroupID}}/access-code" class="stack-form">
                 <input type="hidden" name="_csrf" value="{{$.CSRFToken}}">
-                <label class="field-label" for="cycle-code-{{.RevisionID}}">周期访问码</label>
+                <label class="field-label" for="cycle-code-{{.GroupID}}">周期组访问码</label>
                 <div class="inline-field">
                   <input
                     class="field-input"
-                    id="cycle-code-{{.RevisionID}}"
+                    id="cycle-code-{{.GroupID}}"
                     name="access_code"
                     minlength="4"
                     maxlength="64"
@@ -172,7 +187,7 @@
                     class="secondary-button"
                     type="button"
                     data-generate-code
-                    data-code-target="cycle-code-{{.RevisionID}}"
+                    data-code-target="cycle-code-{{.GroupID}}"
                   >生成</button>
                 </div>
                 <button class="secondary-button" type="submit">保存访问码</button>
@@ -187,7 +202,7 @@
                 </p>
               </div>
               <div class="cycle-state-actions">
-                <form method="post" action="/admin/cycles/{{.RevisionID}}/status">
+                <form method="post" action="/admin/cycles/{{.GroupID}}/status">
                   <input type="hidden" name="_csrf" value="{{$.CSRFToken}}">
                   <input type="hidden" name="action" value="{{if .Active}}disable{{else}}enable{{end}}">
                   <button class="{{if .Active}}secondary-button{{else}}primary-button{{end}}" type="submit">
@@ -196,7 +211,7 @@
                 </form>
                 <form
                   method="post"
-                  action="/admin/cycles/{{.RevisionID}}/delete"
+                  action="/admin/cycles/{{.GroupID}}/delete"
                   data-confirm-delete
                   data-cycle-title="{{.Title}}"
                 >

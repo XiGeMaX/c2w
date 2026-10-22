@@ -2,7 +2,10 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"fmt"
+	"io/fs"
 	"path/filepath"
 	"testing"
 	"time"
@@ -98,7 +101,7 @@ func TestAdminAndCycleAccessCodeLifecycle(t *testing.T) {
 	}
 	var firstSummary domain.CycleSummary
 	for _, summary := range summaries {
-		if summary.RevisionID == first.RevisionID {
+		if summary.GroupID == first.RevisionID {
 			firstSummary = summary
 		}
 	}
@@ -138,8 +141,8 @@ func TestAdminAndCycleAccessCodeLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AccessCodeCandidate() error = %v", err)
 	}
-	if candidate.RevisionID != second.RevisionID {
-		t.Fatalf("candidate revision = %d, want %d", candidate.RevisionID, second.RevisionID)
+	if candidate.GroupID != second.RevisionID {
+		t.Fatalf("candidate group = %d, want %d", candidate.GroupID, second.RevisionID)
 	}
 
 	schedule, err := persistence.ScheduleByRevisionID(ctx, first.RevisionID)
@@ -191,9 +194,9 @@ func TestCycleRenameDisableAndDelete(t *testing.T) {
 	if err := persistence.RenameCycle(ctx, first.RevisionID, "春节值班"); err != nil {
 		t.Fatalf("RenameCycle() error = %v", err)
 	}
-	renamed, err := persistence.ScheduleByRevisionID(ctx, first.RevisionID)
+	renamed, err := persistence.TimelineByOwnerRevision(ctx, first.RevisionID)
 	if err != nil {
-		t.Fatalf("ScheduleByRevisionID() error = %v", err)
+		t.Fatalf("TimelineByOwnerRevision() error = %v", err)
 	}
 	if renamed.Title != "春节值班" {
 		t.Fatalf("renamed title = %q", renamed.Title)
@@ -263,8 +266,281 @@ func TestCycleRenameDisableAndDelete(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListCycleSummaries() error = %v", err)
 	}
-	if len(summaries) != 1 || summaries[0].RevisionID != first.RevisionID {
+	if len(summaries) != 1 || summaries[0].GroupID != first.RevisionID {
 		t.Fatalf("remaining cycles = %#v", summaries)
+	}
+}
+
+func TestPublishTimelineAppendPreservesExistingSchedule(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	persistence, err := Open(ctx, filepath.Join(t.TempDir(), "timeline.db"))
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer persistence.Close()
+
+	firstSchedule := testSchedule("旧周期", "北闸")
+	secondSchedule := testSchedule("新周期", "南门")
+	timeline, err := persistence.PublishTimeline(
+		ctx,
+		"合并时间线",
+		"Asia/Shanghai",
+		[]domain.TimelineSegmentPlan{
+			{Schedule: firstSchedule},
+			{Schedule: secondSchedule},
+		},
+		0,
+		"timeline-code-hash",
+		"timeline-code-lookup",
+	)
+	if err != nil {
+		t.Fatalf("PublishTimeline() error = %v", err)
+	}
+	if len(timeline.Segments) != 2 || timeline.GroupID == 0 {
+		t.Fatalf("timeline = %#v", timeline)
+	}
+
+	thirdSchedule := testSchedule("追加周期", "东门")
+	updated, err := persistence.UpdateTimeline(
+		ctx,
+		timeline.GroupID,
+		[]domain.TimelineSegmentPlan{{Schedule: thirdSchedule}},
+		2,
+	)
+	if err != nil {
+		t.Fatalf("UpdateTimeline() error = %v", err)
+	}
+	if len(updated.Segments) != 3 {
+		t.Fatalf("segment count = %d, want 3", len(updated.Segments))
+	}
+	if updated.Segments[0].Schedule.Entries[0].PostText != "北闸" {
+		t.Fatalf("existing schedule was overwritten: %#v", updated.Segments[0].Schedule)
+	}
+	if updated.PrimaryRevisionID != updated.Segments[2].RevisionID {
+		t.Fatalf("primary revision = %d, want %d",
+			updated.PrimaryRevisionID, updated.Segments[2].RevisionID)
+	}
+
+	summaries, err := persistence.ListCycleSummaries(ctx)
+	if err != nil {
+		t.Fatalf("ListCycleSummaries() error = %v", err)
+	}
+	if len(summaries) != 1 || summaries[0].MemberCount != 3 {
+		t.Fatalf("timeline summaries = %#v", summaries)
+	}
+}
+
+func TestDeleteTimelineSegmentOnlyRemovesSelectedMember(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	persistence, err := Open(ctx, filepath.Join(t.TempDir(), "delete-timeline.db"))
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer persistence.Close()
+
+	timeline, err := persistence.PublishTimeline(
+		ctx,
+		"可删除时间线",
+		"Asia/Shanghai",
+		[]domain.TimelineSegmentPlan{
+			{Schedule: testSchedule("首周期", "北闸")},
+			{Schedule: testSchedule("中间周期", "南门")},
+			{Schedule: testSchedule("末尾周期", "东门")},
+		},
+		0,
+		"timeline-delete-hash",
+		"timeline-delete-lookup",
+	)
+	if err != nil {
+		t.Fatalf("PublishTimeline() error = %v", err)
+	}
+
+	session := employeeSession("timeline-owner-session", timeline.GroupID, 1)
+	if err := persistence.CreateSession(ctx, session); err != nil {
+		t.Fatalf("CreateSession() error = %v", err)
+	}
+
+	deleted, err := persistence.DeleteTimelineSegment(
+		ctx,
+		timeline.GroupID,
+		timeline.Segments[1].RevisionID,
+	)
+	if err != nil {
+		t.Fatalf("DeleteTimelineSegment(middle) error = %v", err)
+	}
+	if deleted.Title != "中间周期" || deleted.Sequence != 1 {
+		t.Fatalf("deleted segment = %#v", deleted)
+	}
+
+	updated, err := persistence.TimelineByOwnerRevision(ctx, timeline.GroupID)
+	if err != nil {
+		t.Fatalf("TimelineByOwnerRevision() error = %v", err)
+	}
+	if len(updated.Segments) != 2 {
+		t.Fatalf("segment count = %d, want 2", len(updated.Segments))
+	}
+	if updated.Segments[0].Schedule.Entries[0].PostText != "北闸" ||
+		updated.Segments[1].Schedule.Entries[0].PostText != "东门" ||
+		updated.Segments[1].Sequence != 1 {
+		t.Fatalf("remaining segments were modified: %#v", updated.Segments)
+	}
+	if _, err := persistence.ScheduleByRevisionID(
+		ctx,
+		timeline.Segments[1].RevisionID,
+	); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("deleted schedule error = %v, want ErrNotFound", err)
+	}
+	if _, err := persistence.Session(ctx, session.TokenHash); err != nil {
+		t.Fatalf("owner session was removed: %v", err)
+	}
+	if _, err := persistence.AccessCodeForRevision(
+		ctx,
+		timeline.GroupID,
+	); err != nil {
+		t.Fatalf("owner access code was removed: %v", err)
+	}
+
+	if _, err := persistence.DeleteTimelineSegment(
+		ctx,
+		timeline.GroupID,
+		updated.Segments[0].RevisionID,
+	); err != nil {
+		t.Fatalf("DeleteTimelineSegment(primary) error = %v", err)
+	}
+	updated, err = persistence.TimelineByOwnerRevision(ctx, timeline.GroupID)
+	if err != nil {
+		t.Fatalf("TimelineByOwnerRevision() after primary delete error = %v", err)
+	}
+	if len(updated.Segments) != 1 ||
+		updated.PrimaryRevisionID != updated.Segments[0].RevisionID ||
+		updated.Segments[0].Sequence != 0 {
+		t.Fatalf("group after primary delete = %#v", updated)
+	}
+
+	if _, err := persistence.DeleteTimelineSegment(
+		ctx,
+		timeline.GroupID,
+		updated.Segments[0].RevisionID,
+	); !errors.Is(err, ErrLastTimelineSegment) {
+		t.Fatalf("last member deletion error = %v, want ErrLastTimelineSegment", err)
+	}
+}
+
+func TestMigrationFromTimelineSchemaCreatesParallelGroup(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "v5.db")
+	db, err := sql.Open(driverName, path)
+	if err != nil {
+		t.Fatalf("sql.Open() error = %v", err)
+	}
+
+	for version := 1; version <= 5; version++ {
+		name := fmt.Sprintf("migrations/%03d_%s.sql", version, map[int]string{
+			1: "init",
+			2: "cycles",
+			3: "cycle_management",
+			4: "duplicate_posts",
+			5: "timelines",
+		}[version])
+		migration, readErr := fs.ReadFile(migrationFS, name)
+		if readErr != nil {
+			db.Close()
+			t.Fatalf("reading migration %d: %v", version, readErr)
+		}
+		if _, execErr := db.ExecContext(ctx, string(migration)); execErr != nil {
+			db.Close()
+			t.Fatalf("applying migration %d: %v", version, execErr)
+		}
+	}
+
+	now := time.Now().Unix()
+	for revisionID, title := range map[int]string{1: "主周期", 2: "并行周期"} {
+		if _, err := db.ExecContext(
+			ctx,
+			`INSERT INTO schedule_revisions (
+			   id, revision_no, title, timezone, source_sha256,
+			   published_at, is_active, updated_at
+			 ) VALUES (?, ?, ?, 'Asia/Shanghai', ?, ?, 1, ?)`,
+			revisionID,
+			revisionID,
+			title,
+			fmt.Sprintf("source-%d", revisionID),
+			now,
+			now,
+		); err != nil {
+			db.Close()
+			t.Fatalf("inserting revision %d: %v", revisionID, err)
+		}
+		if _, err := db.ExecContext(
+			ctx,
+			`INSERT INTO schedule_entries (
+			   revision_id, phase, kind, raw_name, export_label, post_text,
+			   start_time, end_time, end_day_offset
+			 ) VALUES (?, 0, 'work', '白班', '白班', ?, '08:00', '20:00', 0)`,
+			revisionID,
+			fmt.Sprintf("岗位%d", revisionID),
+		); err != nil {
+			db.Close()
+			t.Fatalf("inserting entry %d: %v", revisionID, err)
+		}
+	}
+	if _, err := db.ExecContext(
+		ctx,
+		`INSERT INTO access_codes (
+		   revision_id, code_hash, code_lookup, version, generation_count,
+		   use_count, created_at, updated_at
+		 ) VALUES (1, 'hash', 'lookup', 1, 1, 0, ?, ?)`,
+		now,
+		now,
+	); err != nil {
+		db.Close()
+		t.Fatalf("inserting access code: %v", err)
+	}
+	if _, err := db.ExecContext(
+		ctx,
+		`DELETE FROM schedule_timeline_segments;
+		 INSERT INTO schedule_timeline_segments (
+		   owner_revision_id, revision_id, sequence, start_date, end_date
+		 ) VALUES
+		   (1, 1, 0, '2026-10-01', '2026-10-15'),
+		   (1, 2, 1, '2026-10-16', '2026-10-31')`,
+	); err != nil {
+		db.Close()
+		t.Fatalf("building v5 timeline: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, `PRAGMA user_version = 5`); err != nil {
+		db.Close()
+		t.Fatalf("setting schema version: %v", err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatalf("closing v5 database: %v", err)
+	}
+
+	persistence, err := Open(ctx, path)
+	if err != nil {
+		t.Fatalf("Open(v5) error = %v", err)
+	}
+	defer persistence.Close()
+
+	group, err := persistence.TimelineByOwnerRevision(ctx, 1)
+	if err != nil {
+		t.Fatalf("TimelineByOwnerRevision() error = %v", err)
+	}
+	if group.GroupID != 1 || group.PrimaryRevisionID != 1 || len(group.Segments) != 2 {
+		t.Fatalf("migrated group = %#v", group)
+	}
+	access, err := persistence.AccessCodeForRevision(ctx, group.GroupID)
+	if err != nil {
+		t.Fatalf("AccessCodeForRevision() error = %v", err)
+	}
+	if access.GroupID != group.GroupID {
+		t.Fatalf("migrated access group = %d, want %d", access.GroupID, group.GroupID)
 	}
 }
 
@@ -297,14 +573,14 @@ func testSchedule(title string, post string) domain.Schedule {
 	}
 }
 
-func employeeSession(token string, revisionID int64, version int64) domain.Session {
+func employeeSession(token string, groupID int64, version int64) domain.Session {
 	return domain.Session{
-		TokenHash:          token,
-		Role:               domain.RoleEmployee,
-		CSRFToken:          "csrf-" + token,
-		ScheduleRevisionID: revisionID,
-		AccessCodeVersion:  version,
-		CreatedAt:          time.Now().UTC(),
-		ExpiresAt:          time.Now().Add(time.Hour).UTC(),
+		TokenHash:         token,
+		Role:              domain.RoleEmployee,
+		CSRFToken:         "csrf-" + token,
+		ScheduleGroupID:   groupID,
+		AccessCodeVersion: version,
+		CreatedAt:         time.Now().UTC(),
+		ExpiresAt:         time.Now().Add(time.Hour).UTC(),
 	}
 }
