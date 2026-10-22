@@ -46,32 +46,23 @@ services:
   c2w:
     container_name: c2w
     image: ghcr.io/xigemax/c2w:latest
-    user: "${C2W_UID:?C2W_UID is required}:${C2W_GID:?C2W_GID is required}"
+    user: '0:0'
     restart: unless-stopped
     ports:
       - "8080:8080"
     environment:
-      BOOTSTRAP_ADMIN_PASSWORD: "${BOOTSTRAP_ADMIN_PASSWORD:?BOOTSTRAP_ADMIN_PASSWORD is required}"
       TZ: Asia/Shanghai
     volumes:
       - ./data:/data
 ```
 
-首次部署时生成 `.env`，让容器使用当前宿主机用户的 UID/GID，并随机生成初始管理员密码：
+首次部署只需创建数据目录并启动：
 
 ```bash
-umask 077
-admin_password="$(openssl rand -hex 16)"
-printf 'C2W_UID=%s\nC2W_GID=%s\nBOOTSTRAP_ADMIN_PASSWORD=%s\n' \
-  "$(id -u)" "$(id -g)" "$admin_password" > .env
-printf '初始管理员密码: %s\n' "$admin_password"
-unset admin_password
 mkdir -p ./data
 docker compose up -d
 docker compose ps
 ```
-
-密码会保存在权限为 `600` 的 `.env` 中。如需使用自定义密码，可在首次启动前修改该文件。
 
 启动成功后打开 `http://127.0.0.1:8080`：
 
@@ -92,14 +83,11 @@ curl --fail http://127.0.0.1:8080/healthz
 ```
 
 > [!IMPORTANT]
-> `BOOTSTRAP_ADMIN_PASSWORD` 只在数据库尚无管理员时使用，至少需要 6 个字符。首次登录后应立即在管理员页面修改用户名和密码。之后修改环境变量不会覆盖已有管理员账户。
+> 首次启动会自动创建管理员账户 `admin`，默认密码为 `admin123`。登录后应立即在管理员页面修改用户名和密码；已有管理员账户不会被默认值覆盖。
 
 SQLite 数据库保存在宿主机当前目录的 `./data` 中。删除或重建容器不会删除数据；备份或迁移该目录即可保留全部数据。
 
-容器通过 `C2W_UID` 和 `C2W_GID` 以宿主机当前用户身份运行，因此 `./data` 必须由该用户创建或可写。数据库创建成功后，不要随意修改这两个值。
-
-> [!TIP]
-> 如果日志包含 `unable to open database file (14)`，通常是 `C2W_UID`/`C2W_GID` 与 `./data` 的宿主机所有者不一致。用 `ls -ld ./data` 和 `id -u`、`id -g` 核对；目录所有者仍不正确时执行 `sudo chown -R "$(id -u):$(id -g)" ./data`，修正 `.env` 后运行 `docker compose up -d --force-recreate`。
+Compose 使用 `user: '0:0'` 运行容器，因此 `./data` 不需要额外匹配宿主机 UID/GID。
 
 首次启动成功后会自动创建 `./data/attendance.db`。
 
@@ -133,8 +121,6 @@ Token 需要具备读取包的最低权限。也可以在 GitHub Package 设置�
 | --- | --- | --- |
 | `LISTEN_ADDR` | `127.0.0.1:8080` | HTTP 监听地址；Docker 镜像内为 `0.0.0.0:8080` |
 | `DATABASE_PATH` | `./data/attendance.db` | SQLite 数据库路径 |
-| `BOOTSTRAP_ADMIN_USERNAME` | `admin` | 首次创建管理员时使用的用户名 |
-| `BOOTSTRAP_ADMIN_PASSWORD` | 无 | 首次创建管理员时使用的密码 |
 | `COOKIE_SECURE` | `false` | 通过 HTTPS 提供服务时必须设为 `true` |
 | `LOG_LEVEL` | `info` | `debug`、`info`、`warn` 或 `error` |
 
@@ -183,7 +169,6 @@ environment:
 需要 Go 1.26 或更高版本。项目不依赖外部数据库。
 
 ```bash
-export BOOTSTRAP_ADMIN_PASSWORD='replace-with-a-strong-password'
 export DATABASE_PATH='./data/attendance.db'
 make run
 ```
@@ -191,9 +176,6 @@ make run
 打开 `http://127.0.0.1:8080`。也可以直接使用 Docker 从当前源码构建：
 
 ```bash
-export C2W_UID="$(id -u)"
-export C2W_GID="$(id -g)"
-export BOOTSTRAP_ADMIN_PASSWORD='replace-with-a-strong-password'
 mkdir -p ./data
 docker compose -f docker-compose.yml up -d --build
 ```

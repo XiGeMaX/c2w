@@ -45,12 +45,7 @@ func run() error {
 	}
 	defer persistence.Close()
 
-	if err := bootstrapAdmin(
-		startupContext,
-		persistence,
-		cfg.BootstrapAdminUsername,
-		cfg.BootstrapAdminPassword,
-	); err != nil {
+	if err := bootstrapAdmin(startupContext, persistence); err != nil {
 		return err
 	}
 
@@ -105,8 +100,6 @@ func run() error {
 func bootstrapAdmin(
 	ctx context.Context,
 	persistence *store.Store,
-	username string,
-	password string,
 ) error {
 	_, err := persistence.AdminAccount(ctx)
 	if err == nil {
@@ -115,24 +108,28 @@ func bootstrapAdmin(
 	if !errors.Is(err, store.ErrNotConfigured) {
 		return fmt.Errorf("checking administrator account: %w", err)
 	}
-	if len([]rune(password)) < auth.MinimumPasswordLength {
+	if len([]rune(auth.DefaultAdminPassword)) < auth.MinimumPasswordLength {
 		return fmt.Errorf(
-			"BOOTSTRAP_ADMIN_PASSWORD must contain at least %d characters on first start",
+			"default administrator password must contain at least %d characters",
 			auth.MinimumPasswordLength,
 		)
 	}
 
-	hash, err := auth.HashPassword(password)
+	hash, err := auth.HashPassword(auth.DefaultAdminPassword)
 	if err != nil {
-		return fmt.Errorf("hashing bootstrap administrator password: %w", err)
+		return fmt.Errorf("hashing default administrator password: %w", err)
 	}
 
-	created, err := persistence.BootstrapAdmin(ctx, username, hash)
+	created, err := persistence.BootstrapAdmin(ctx, auth.DefaultAdminUsername, hash)
 	if err != nil {
 		return err
 	}
 	if created {
-		slog.Info("administrator account bootstrapped", "username", username)
+		slog.Warn(
+			"administrator account created with default credentials; change the password immediately",
+			"username",
+			auth.DefaultAdminUsername,
+		)
 	}
 
 	return nil

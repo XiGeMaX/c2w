@@ -9,34 +9,27 @@ import (
 	"os"
 	"strconv"
 	"strings"
-
-	"github.com/zhenbo/duty-attendance/internal/auth"
 )
 
 const (
 	defaultListenAddress = "127.0.0.1:8080"
 	defaultDatabasePath  = "./data/attendance.db"
 	defaultLogLevel      = "info"
-	defaultAdminUsername = "admin"
 )
 
 // Config contains the application's complete runtime configuration.
 type Config struct {
-	ListenAddress          string
-	DatabasePath           string
-	BootstrapAdminUsername string
-	BootstrapAdminPassword string
-	CookieSecure           bool
-	LogLevel               slog.Level
+	ListenAddress string
+	DatabasePath  string
+	CookieSecure  bool
+	LogLevel      slog.Level
 }
 
 // Load reads and validates configuration without mutating process state.
 func Load() (Config, error) {
 	cfg := Config{
-		ListenAddress:          envOrDefault("LISTEN_ADDR", defaultListenAddress),
-		DatabasePath:           envOrDefault("DATABASE_PATH", defaultDatabasePath),
-		BootstrapAdminUsername: envOrDefault("BOOTSTRAP_ADMIN_USERNAME", defaultAdminUsername),
-		BootstrapAdminPassword: os.Getenv("BOOTSTRAP_ADMIN_PASSWORD"),
+		ListenAddress: envOrDefault("LISTEN_ADDR", defaultListenAddress),
+		DatabasePath:  envOrDefault("DATABASE_PATH", defaultDatabasePath),
 	}
 
 	if _, _, err := net.SplitHostPort(cfg.ListenAddress); err != nil {
@@ -46,12 +39,6 @@ func Load() (Config, error) {
 	if strings.TrimSpace(cfg.DatabasePath) == "" {
 		return Config{}, errors.New("DATABASE_PATH must not be empty")
 	}
-
-	username, err := auth.NormalizeUsername(cfg.BootstrapAdminUsername)
-	if err != nil {
-		return Config{}, fmt.Errorf("invalid BOOTSTRAP_ADMIN_USERNAME: %w", err)
-	}
-	cfg.BootstrapAdminUsername = username
 
 	secureValue, err := strconv.ParseBool(envOrDefault("COOKIE_SECURE", "false"))
 	if err != nil {

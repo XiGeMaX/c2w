@@ -202,7 +202,6 @@
 - 输出示例要明确是“预期输出”，不要把真实令牌、访问码或个人信息放进示例。
 
 ```bash
-export BOOTSTRAP_ADMIN_PASSWORD='<strong-password>'
 export DATABASE_PATH='./data/attendance.db'
 make run
 ```

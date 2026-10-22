@@ -15,6 +15,11 @@ import (
 )
 
 const (
+	// DefaultAdminUsername is the administrator login created on first start.
+	DefaultAdminUsername = "admin"
+	// DefaultAdminPassword is the initial password created on first start.
+	DefaultAdminPassword = "admin123"
+
 	// MinimumPasswordLength is the minimum accepted administrator password length.
 	MinimumPasswordLength = 6
 
