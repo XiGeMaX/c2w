@@ -464,6 +464,8 @@ func TestEmployeeDateWheelDefaultsToToday(t *testing.T) {
 		`id="edit-schedule-button"`,
 		`id="calendar-shift-picker"`,
 		`id="work-hours-total"`,
+		`id="copy-include-hours"`,
+		`role="switch"`,
 		`class="schedule-check-note"`,
 		monthTitle,
 		`name="anchor_date" type="hidden" value="` + today + `"`,

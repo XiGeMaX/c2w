@@ -185,6 +185,7 @@
     const workHoursDayCount = document.getElementById("work-hours-day-count");
     const workHoursNightCount = document.getElementById("work-hours-night-count");
     const workHours24Count = document.getElementById("work-hours-24-count");
+    const copyIncludeHours = document.getElementById("copy-include-hours");
     const reanchorButton = document.getElementById("reanchor-button");
     const editScheduleButton = document.getElementById("edit-schedule-button");
     const cancelEditButton = document.getElementById("cancel-edit-button");
@@ -230,6 +231,7 @@
       !workHoursDayCount ||
       !workHoursNightCount ||
       !workHours24Count ||
+      !copyIncludeHours ||
       !reanchorButton ||
       !editScheduleButton ||
       !cancelEditButton ||
@@ -251,6 +253,26 @@
     ) {
       return;
     }
+
+    const copyHoursPreferenceKey = "dutyAttendanceCopyHoursV1";
+
+    function readCopyHoursPreference() {
+      try {
+        return window.localStorage.getItem(copyHoursPreferenceKey) !== "false";
+      } catch {
+        return true;
+      }
+    }
+
+    function saveCopyHoursPreference(includeHours) {
+      try {
+        window.localStorage.setItem(copyHoursPreferenceKey, String(includeHours));
+      } catch {
+        // The switch still applies to this session when storage is unavailable.
+      }
+    }
+
+    copyIncludeHours.checked = readCopyHoursPreference();
 
     function selectedPost() {
       const option = postSelect.options[postSelect.selectedIndex];
@@ -810,12 +832,7 @@
       return data?.days?.map((day) => day.label || "") || [];
     }
 
-    function syncAttendanceCopy(data = currentAttendance) {
-      if (!data) return;
-      data.copyText = attendanceLabels(data).join("\t");
-    }
-
-    function syncWorkHours(data = currentAttendance) {
+    function workHoursSummary(data = currentAttendance) {
       let dayCount = 0;
       let nightCount = 0;
       let shift24Count = 0;
@@ -836,12 +853,29 @@
         }
       }
 
-      workHoursTotal.textContent = String(
-        (dayCount + nightCount) * 12 + shift24Count * 24,
-      );
-      workHoursDayCount.textContent = String(dayCount);
-      workHoursNightCount.textContent = String(nightCount);
-      workHours24Count.textContent = String(shift24Count);
+      return {
+        dayCount,
+        nightCount,
+        shift24Count,
+        totalHours: (dayCount + nightCount) * 12 + shift24Count * 24,
+      };
+    }
+
+    function syncAttendanceCopy(data = currentAttendance) {
+      if (!data) return;
+      const labels = attendanceLabels(data);
+      if (copyIncludeHours.checked) {
+        labels.push(String(workHoursSummary(data).totalHours));
+      }
+      data.copyText = labels.join("\t");
+    }
+
+    function syncWorkHours(data = currentAttendance) {
+      const summary = workHoursSummary(data);
+      workHoursTotal.textContent = String(summary.totalHours);
+      workHoursDayCount.textContent = String(summary.dayCount);
+      workHoursNightCount.textContent = String(summary.nightCount);
+      workHours24Count.textContent = String(summary.shift24Count);
     }
 
     function syncExportEdits(data = currentAttendance) {
@@ -1323,6 +1357,16 @@
     copyButton.addEventListener("pointerdown", () => {
       vibrate(5);
     });
+    copyIncludeHours.addEventListener("change", () => {
+      saveCopyHoursPreference(copyIncludeHours.checked);
+      syncAttendanceCopy();
+      vibrate(5);
+      announce(
+        copyIncludeHours.checked
+          ? "复制整行考勤时将追加本月工时"
+          : "复制整行考勤时不再追加工时",
+      );
+    });
     copyButton.addEventListener("click", async () => {
       if (!currentAttendance) return;
 
@@ -1334,7 +1378,11 @@
         vibrate();
         copyButton.textContent = "已复制";
         pulse(copyButton);
-        announce("整行考勤已复制，可以粘贴到 Excel");
+        announce(
+          copyIncludeHours.checked
+            ? "整行考勤和本月工时已复制，可以粘贴到 Excel"
+            : "整行考勤已复制，可以粘贴到 Excel",
+        );
       } catch {
         copyButton.textContent = "复制失败";
         announce("无法访问剪贴板，请下载 Excel");
