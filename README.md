@@ -20,7 +20,7 @@
 - 文档类型：项目入口
 - 适用对象：部署人员、管理员、维护者
 - 状态：有效
-- 最后更新：2026-10-22
+- 最后更新：2026-10-25
 
 值班考勤是一个内部使用的 Go Web 应用。管理员可以把多个独立周期发布为一个周期组，每组绑定一条访问码；员工输入访问码后，只在一个周期选择上班日期和岗位，同一自然日偏移会映射到组内全部周期，并生成当前月考勤。
 
@@ -33,7 +33,7 @@
 - 管理员可重命名、停用、启用或删除周期组，也可在至少保留一个周期时删除单个周期；删除主周期会自动提升替代主周期，其他成员和员工会话不受影响。
 - 员工锚点只保存在浏览器 `localStorage`，服务端不保存姓名、工号或考勤记录。
 - 支持按月预览、复制制表符分隔的整行考勤，以及下载单行 Excel 工作簿。
-- 支持在服务器本机重置管理员密码，并立即使全部管理员会话失效。
+- 支持在服务器本机用独立命令生成随机密码并重置管理员密码，同时使全部管理员会话失效。
 - 使用 SQLite 持久化数据，启动时自动执行内嵌迁移。
 
 ## 快速部署
@@ -140,38 +140,52 @@ environment:
 
 ## 忘记管理员密码
 
-管理员密码不提供匿名网页重置入口。取得服务器或容器执行权限后，使用本机命令重置：
+管理员密码不提供匿名网页重置入口。取得服务器或容器执行权限后，使用独立的重置命令。Web 服务可以保持运行，重置进程会通过 SQLite WAL 直接更新同一个数据库，不需要停机：
 
 ```bash
-docker compose exec -it c2w /app/duty-attendance reset-admin-password
+docker compose exec c2w /app/reset-admin-password
 ```
 
-直接运行二进制或源码时：
+也可以启动一个使用相同数据卷的一次性容器：
 
 ```bash
-DATABASE_PATH='./data/attendance.db' ./bin/duty-attendance reset-admin-password
+docker compose run --rm --entrypoint /app/reset-admin-password c2w
+```
+
+直接运行编译后的二进制或源码时：
+
+```bash
+DATABASE_PATH='./data/attendance.db' ./bin/reset-admin-password
 ```
 
 ```bash
-DATABASE_PATH='./data/attendance.db' go run ./cmd/server reset-admin-password
+DATABASE_PATH='./data/attendance.db' go run ./cmd/reset-admin-password
 ```
 
-命令会隐藏输入并要求连续输入两次新密码，密码至少 6 个字符。重置后：
+命令每次都会使用加密安全随机源生成一个 12 位新密码，并只向当前终端显示一次。密码移除了 `0/O`、`1/I/l` 等易混淆字符。请立即保存密码；关闭终端后无法再次查看，遗失时重新执行命令即可。重置后：
 
 - 管理员用户名保持不变。
 - 全部管理员登录会话立即失效，需要使用新密码重新登录。
 - 员工会话、访问码、周期和考勤数据不受影响。
 - 数据库审计日志记录一次 `admin.password_reset` 事件，不保存明文密码。
 
-无交互环境可使用 `--password-stdin`，密码只从标准输入读取。不要将密码直接写在命令行参数、脚本参数或仓库文件中：
+运行 `docker compose exec c2w /app/reset-admin-password --help` 可查看重置命令说明。
+
+Web 服务入口 `duty-attendance` 只用于启动服务，不接受任何额外参数，也不提供重置子命令。若重置时出现 `/app/reset-admin-password` 不存在、`http server listening` 或 `bind: address already in use`，说明当前容器仍是旧镜像。先更新镜像：
 
 ```bash
-printf '%s\n' "$NEW_ADMIN_PASSWORD" |
-  docker compose exec -T c2w /app/duty-attendance reset-admin-password --password-stdin
-unset NEW_ADMIN_PASSWORD
+docker compose pull
+docker compose up -d
 ```
 
-运行 `docker compose exec -it c2w /app/duty-attendance --help` 可查看完整命令说明。
+从当前源码构建时执行：
+
+```bash
+docker compose build --pull
+docker compose up -d
+```
+
+确认日志只启动一个服务后，再执行独立的重置命令。
 
 ## GHCR 自动发布
 
@@ -224,13 +238,15 @@ make build
 make test-race
 ```
 
-`make check` 会依次格式化代码、运行 `go vet` 和全部 Go 测试。构建产物写入 `bin/duty-attendance`。
+`make check` 会依次格式化代码、运行 `go vet` 和全部 Go 测试。`make build` 会生成 `bin/duty-attendance` 和 `bin/reset-admin-password` 两个独立二进制。
 
 ## 项目结构
 
 | 路径 | 作用 |
 | --- | --- |
 | `cmd/server` | 应用入口、管理员初始化和 HTTP 服务生命周期 |
+| `cmd/reset-admin-password` | 独立的管理员随机密码重置命令 |
+| `internal/adminreset` | 运行中安全重置管理员密码的共享逻辑 |
 | `internal/config` | 环境变量读取与校验 |
 | `internal/web` | 路由、认证、页面模板和静态资源 |
 | `internal/schedule` | Sloop 载荷解析、并行周期校验、冲突合并和月度班表计算 |

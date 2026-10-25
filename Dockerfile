@@ -12,11 +12,17 @@ RUN CGO_ENABLED=0 GOOS=linux go build \
     -ldflags="-s -w" \
     -o /out/duty-attendance \
     ./cmd/server
+RUN CGO_ENABLED=0 GOOS=linux go build \
+    -trimpath \
+    -ldflags="-s -w" \
+    -o /out/reset-admin-password \
+    ./cmd/reset-admin-password
 
 FROM gcr.io/distroless/static-debian12:nonroot
 
 WORKDIR /app
 COPY --from=build /out/duty-attendance /app/duty-attendance
+COPY --from=build /out/reset-admin-password /app/reset-admin-password
 
 ENV LISTEN_ADDR=0.0.0.0:8080 \
     DATABASE_PATH=/data/attendance.db \

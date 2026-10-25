@@ -1,4 +1,4 @@
-package main
+package adminreset
 
 import (
 	"bytes"
@@ -16,7 +16,7 @@ import (
 	"github.com/zhenbo/duty-attendance/internal/store"
 )
 
-func TestResetAdminPasswordFromStdin(t *testing.T) {
+func TestRunGeneratesAndAppliesRandomPassword(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
@@ -47,15 +47,12 @@ func TestResetAdminPasswordFromStdin(t *testing.T) {
 	}
 
 	var output bytes.Buffer
-	err = resetAdminPassword(
-		config.Config{DatabasePath: databasePath},
-		[]string{"--password-stdin"},
-		strings.NewReader("new-password\n"),
-		&output,
-		-1,
-	)
-	if err != nil {
-		t.Fatalf("resetAdminPassword() error = %v", err)
+	if err := Run(config.Config{DatabasePath: databasePath}, nil, &output); err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	password := passwordFromOutput(t, output.String())
+	if len(password) != generatedPasswordLength {
+		t.Fatalf("generated password length = %d, want %d", len(password), generatedPasswordLength)
 	}
 	if !strings.Contains(output.String(), "管理员 operator 的密码已重置") ||
 		!strings.Contains(output.String(), "全部管理员会话已失效") {
@@ -72,9 +69,9 @@ func TestResetAdminPasswordFromStdin(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AdminAccount() error = %v", err)
 	}
-	valid, err := auth.VerifyPassword("new-password", account.PasswordHash)
+	valid, err := auth.VerifyPassword(password, account.PasswordHash)
 	if err != nil || !valid {
-		t.Fatalf("new password verification = %v, %v", valid, err)
+		t.Fatalf("generated password verification = %v, %v", valid, err)
 	}
 	valid, err = auth.VerifyPassword("old-password", account.PasswordHash)
 	if err != nil {
@@ -88,7 +85,59 @@ func TestResetAdminPasswordFromStdin(t *testing.T) {
 	}
 }
 
-func TestResetAdminPasswordRejectsShortInputWithoutChangingHash(t *testing.T) {
+func TestGeneratePasswordUsesShortUnambiguousAlphabet(t *testing.T) {
+	t.Parallel()
+
+	password, err := generatePassword()
+	if err != nil {
+		t.Fatalf("generatePassword() error = %v", err)
+	}
+	if len(password) != generatedPasswordLength {
+		t.Fatalf("generated password length = %d, want %d", len(password), generatedPasswordLength)
+	}
+	for _, character := range password {
+		if !strings.ContainsRune(passwordAlphabet, character) {
+			t.Fatalf("generated password contains unsupported character %q", character)
+		}
+	}
+}
+
+func TestRunWhileStoreIsOpen(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	databasePath := filepath.Join(t.TempDir(), "attendance.db")
+	runningStore, err := store.Open(ctx, databasePath)
+	if err != nil {
+		t.Fatalf("opening running store: %v", err)
+	}
+	defer runningStore.Close()
+
+	oldHash, err := auth.HashPassword("old-password")
+	if err != nil {
+		t.Fatalf("HashPassword(old) error = %v", err)
+	}
+	if _, err := runningStore.BootstrapAdmin(ctx, "operator", oldHash); err != nil {
+		t.Fatalf("BootstrapAdmin() error = %v", err)
+	}
+
+	var output bytes.Buffer
+	if err := Run(config.Config{DatabasePath: databasePath}, nil, &output); err != nil {
+		t.Fatalf("Run() while store is open error = %v", err)
+	}
+	password := passwordFromOutput(t, output.String())
+
+	account, err := runningStore.AdminAccount(ctx)
+	if err != nil {
+		t.Fatalf("AdminAccount() error = %v", err)
+	}
+	valid, err := auth.VerifyPassword(password, account.PasswordHash)
+	if err != nil || !valid {
+		t.Fatalf("generated password verification = %v, %v", valid, err)
+	}
+}
+
+func TestRunRejectsArgumentsWithoutChangingHash(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
@@ -97,23 +146,23 @@ func TestResetAdminPasswordRejectsShortInputWithoutChangingHash(t *testing.T) {
 	if err != nil {
 		t.Fatalf("store.Open() error = %v", err)
 	}
+	defer persistence.Close()
+
 	oldHash, err := auth.HashPassword("old-password")
 	if err != nil {
-		t.Fatalf("HashPassword() error = %v", err)
+		t.Fatalf("HashPassword(old) error = %v", err)
 	}
 	if _, err := persistence.BootstrapAdmin(ctx, "operator", oldHash); err != nil {
 		t.Fatalf("BootstrapAdmin() error = %v", err)
 	}
 
-	err = resetAdminPassword(
+	err = Run(
 		config.Config{DatabasePath: databasePath},
 		[]string{"--password-stdin"},
-		strings.NewReader("short\n"),
 		&bytes.Buffer{},
-		-1,
 	)
-	if err == nil || !strings.Contains(err.Error(), "at least 6 characters") {
-		t.Fatalf("resetAdminPassword() error = %v, want minimum length error", err)
+	if err == nil || !strings.Contains(err.Error(), "usage: reset-admin-password") {
+		t.Fatalf("Run() error = %v, want usage error", err)
 	}
 
 	account, err := persistence.AdminAccount(ctx)
@@ -121,42 +170,40 @@ func TestResetAdminPasswordRejectsShortInputWithoutChangingHash(t *testing.T) {
 		t.Fatalf("AdminAccount() error = %v", err)
 	}
 	if account.PasswordHash != oldHash {
-		t.Fatal("short password changed the stored administrator hash")
-	}
-	if err := persistence.Close(); err != nil {
-		t.Fatalf("closing store: %v", err)
+		t.Fatal("reset arguments changed the stored administrator hash")
 	}
 }
 
-func TestResetAdminPasswordDoesNotCreateMissingDatabase(t *testing.T) {
+func TestRunDoesNotCreateMissingDatabase(t *testing.T) {
 	t.Parallel()
 
 	databasePath := filepath.Join(t.TempDir(), "missing", "attendance.db")
-	err := resetAdminPassword(
+	err := Run(
 		config.Config{DatabasePath: databasePath},
-		[]string{"--password-stdin"},
-		strings.NewReader("new-password\n"),
+		nil,
 		&bytes.Buffer{},
-		-1,
 	)
 	if err == nil || !strings.Contains(err.Error(), "does not exist") {
-		t.Fatalf("resetAdminPassword() error = %v, want missing database error", err)
+		t.Fatalf("Run() error = %v, want missing database error", err)
 	}
 	if _, statErr := os.Stat(databasePath); !errors.Is(statErr, os.ErrNotExist) {
 		t.Fatalf("missing database was created: %v", statErr)
 	}
 }
 
-func TestReadResetPasswordRequiresTerminalOrStdinFlag(t *testing.T) {
-	t.Parallel()
+func passwordFromOutput(t *testing.T, output string) string {
+	t.Helper()
 
-	_, err := readResetPassword(
-		nil,
-		strings.NewReader("new-password\n"),
-		&bytes.Buffer{},
-		-1,
-	)
-	if err == nil || !strings.Contains(err.Error(), "--password-stdin") {
-		t.Fatalf("readResetPassword() error = %v, want stdin guidance", err)
+	const marker = "新密码："
+	start := strings.Index(output, marker)
+	if start < 0 {
+		t.Fatalf("reset output does not contain password marker: %q", output)
 	}
+	start += len(marker)
+	end := strings.IndexByte(output[start:], '\n')
+	if end < 0 {
+		t.Fatalf("reset output password is not newline terminated: %q", output)
+	}
+
+	return output[start : start+end]
 }

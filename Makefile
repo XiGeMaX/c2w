@@ -1,4 +1,5 @@
 APP := duty-attendance
+RESET_APP := reset-admin-password
 GO ?= go
 
 .PHONY: build run test test-race fmt vet check clean
@@ -6,6 +7,7 @@ GO ?= go
 build:
 	mkdir -p bin
 	CGO_ENABLED=0 $(GO) build -trimpath -o bin/$(APP) ./cmd/server
+	CGO_ENABLED=0 $(GO) build -trimpath -o bin/$(RESET_APP) ./cmd/reset-admin-password
 
 run:
 	$(GO) run ./cmd/server

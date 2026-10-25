@@ -1,14 +1,37 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/zhenbo/duty-attendance/internal/auth"
 	"github.com/zhenbo/duty-attendance/internal/store"
 )
+
+func TestRunArgsRejectsUnknownCommandBeforeStartingServer(t *testing.T) {
+	t.Setenv("LISTEN_ADDR", "invalid")
+
+	err := runArgs([]string{"reset-admin-password"}, &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), "accepts no arguments") {
+		t.Fatalf("runArgs() error = %v, want no-arguments error", err)
+	}
+}
+
+func TestRunArgsHelpDoesNotLoadConfigurationOrStartServer(t *testing.T) {
+	t.Setenv("LISTEN_ADDR", "invalid")
+
+	var output bytes.Buffer
+	if err := runArgs([]string{"--help"}, &output); err != nil {
+		t.Fatalf("runArgs(--help) error = %v", err)
+	}
+	if !strings.Contains(output.String(), "duty-attendance\n") {
+		t.Fatalf("help output = %q", output.String())
+	}
+}
 
 func TestBootstrapAdminUsesDefaultCredentials(t *testing.T) {
 	t.Parallel()

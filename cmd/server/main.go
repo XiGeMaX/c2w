@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -26,13 +27,37 @@ func main() {
 }
 
 func run() error {
-	args := os.Args[1:]
+	return runArgs(os.Args[1:], os.Stdout)
+}
+
+func printCommandUsage(w io.Writer) {
+	fmt.Fprint(
+		w,
+		`Usage:
+  duty-attendance
+
+Start the duty attendance web service. The web service accepts no arguments.
+Use the separate reset-admin-password command to reset administrator credentials.
+
+Options:
+  -h, --help               Show this help text.
+`,
+	)
+}
+
+func runArgs(
+	args []string,
+	stdout io.Writer,
+) error {
 	if len(args) == 1 && (args[0] == "-h" || args[0] == "--help" || args[0] == "help") {
-		printCommandUsage(os.Stdout)
+		printCommandUsage(stdout)
 		return nil
 	}
-	if len(args) > 0 && args[0] != resetAdminPasswordCommand {
-		return fmt.Errorf("unknown command %q; run with --help for usage", args[0])
+	if len(args) > 0 {
+		return fmt.Errorf(
+			"unknown argument %q; the web service accepts no arguments",
+			args[0],
+		)
 	}
 
 	cfg, err := config.Load()
@@ -44,16 +69,6 @@ func run() error {
 		Level: cfg.LogLevel,
 	}))
 	slog.SetDefault(logger)
-
-	if len(args) > 0 {
-		return resetAdminPassword(
-			cfg,
-			args[1:],
-			os.Stdin,
-			os.Stdout,
-			int(os.Stdin.Fd()),
-		)
-	}
 
 	startupContext, startupCancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer startupCancel()
