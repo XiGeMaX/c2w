@@ -21,7 +21,6 @@ type employeePageData struct {
 	GroupID            int64
 	PrimaryRevisionID  int64
 	SelectedRevisionID int64
-	CycleTitle         string
 	MonthTitle         string
 	TodayDate          string
 	CycleOptions       []employeeCycleOption
@@ -159,7 +158,6 @@ func (s *Server) handleEmployeePage(w http.ResponseWriter, r *http.Request) {
 	data.HasSchedule = true
 	data.GroupID = current.GroupID
 	data.PrimaryRevisionID = current.PrimaryRevisionID
-	data.CycleTitle = current.Title
 	data.MonthTitle = today.Format("2006年1月")
 	data.Title = data.MonthTitle + "考勤预览"
 	data.TodayDate = today.Format(time.DateOnly)
