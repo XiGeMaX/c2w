@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -151,6 +152,82 @@ func TestAdminAndCycleAccessCodeLifecycle(t *testing.T) {
 	}
 	if schedule.Title != "周期一" || len(schedule.Entries) != 2 {
 		t.Fatalf("schedule = %#v", schedule)
+	}
+}
+
+func TestResetAdminPasswordRevokesAdminSessionsAtomically(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	persistence, err := Open(ctx, filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	defer persistence.Close()
+
+	created, err := persistence.BootstrapAdmin(ctx, "operator", "old-hash")
+	if err != nil || !created {
+		t.Fatalf("BootstrapAdmin() = %v, %v", created, err)
+	}
+
+	adminSession := domain.Session{
+		TokenHash: "admin-session",
+		Role:      domain.RoleAdmin,
+		CSRFToken: "admin-csrf",
+		CreatedAt: time.Now().UTC(),
+		ExpiresAt: time.Now().UTC().Add(time.Hour),
+	}
+	employeeSession := employeeSession("employee-session", 1, 1)
+	for _, session := range []domain.Session{adminSession, employeeSession} {
+		if err := persistence.CreateSession(ctx, session); err != nil {
+			t.Fatalf("CreateSession(%s) error = %v", session.TokenHash, err)
+		}
+	}
+
+	username, err := persistence.ResetAdminPassword(ctx, "new-hash")
+	if err != nil {
+		t.Fatalf("ResetAdminPassword() error = %v", err)
+	}
+	if username != "operator" {
+		t.Fatalf("ResetAdminPassword() username = %q, want operator", username)
+	}
+
+	account, err := persistence.AdminAccount(ctx)
+	if err != nil {
+		t.Fatalf("AdminAccount() error = %v", err)
+	}
+	if account.PasswordHash != "new-hash" {
+		t.Fatalf("administrator hash = %q, want new-hash", account.PasswordHash)
+	}
+
+	if _, err := persistence.Session(ctx, adminSession.TokenHash); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("admin session lookup error = %v, want ErrNotFound", err)
+	}
+	if _, err := persistence.Session(ctx, employeeSession.TokenHash); err != nil {
+		t.Fatalf("employee session was removed: %v", err)
+	}
+
+	var (
+		event      string
+		detailJSON string
+	)
+	if err := persistence.db.QueryRowContext(
+		ctx,
+		`SELECT event, detail_json
+		 FROM audit_log
+		 WHERE event = 'admin.password_reset'
+		 ORDER BY id DESC LIMIT 1`,
+	).Scan(&event, &detailJSON); err != nil {
+		t.Fatalf("reading reset audit event: %v", err)
+	}
+	var detail map[string]any
+	if err := json.Unmarshal([]byte(detailJSON), &detail); err != nil {
+		t.Fatalf("decoding reset audit detail: %v", err)
+	}
+	if event != "admin.password_reset" ||
+		detail["username"] != "operator" ||
+		detail["source"] != "local_cli" {
+		t.Fatalf("reset audit = event %q detail %#v", event, detail)
 	}
 }
 

@@ -187,6 +187,78 @@ func (s *Store) UpdateAdminPassword(ctx context.Context, passwordHash string) er
 	return nil
 }
 
+// ResetAdminPassword replaces the administrator password outside the web UI,
+// revokes every administrator session, and records the reset atomically.
+func (s *Store) ResetAdminPassword(
+	ctx context.Context,
+	passwordHash string,
+) (string, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return "", fmt.Errorf("starting administrator password reset: %w", err)
+	}
+	defer rollback(tx)
+
+	var username string
+	if err := tx.QueryRowContext(
+		ctx,
+		`SELECT username FROM admin_account WHERE id = 1`,
+	).Scan(&username); errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotConfigured
+	} else if err != nil {
+		return "", fmt.Errorf("reading administrator for password reset: %w", err)
+	}
+
+	now := s.now().Unix()
+	result, err := tx.ExecContext(
+		ctx,
+		`UPDATE admin_account SET password_hash = ?, updated_at = ? WHERE id = 1`,
+		passwordHash,
+		now,
+	)
+	if err != nil {
+		return "", fmt.Errorf("resetting administrator password: %w", err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return "", fmt.Errorf("reading administrator password reset result: %w", err)
+	}
+	if affected != 1 {
+		return "", ErrNotConfigured
+	}
+
+	if _, err := tx.ExecContext(
+		ctx,
+		`DELETE FROM sessions WHERE role = ?`,
+		domain.RoleAdmin,
+	); err != nil {
+		return "", fmt.Errorf("revoking administrator sessions: %w", err)
+	}
+
+	detail, err := json.Marshal(map[string]any{
+		"username": username,
+		"source":   "local_cli",
+	})
+	if err != nil {
+		return "", fmt.Errorf("encoding administrator password reset audit: %w", err)
+	}
+	if _, err := tx.ExecContext(
+		ctx,
+		`INSERT INTO audit_log (event, detail_json, created_at) VALUES (?, ?, ?)`,
+		"admin.password_reset",
+		string(detail),
+		now,
+	); err != nil {
+		return "", fmt.Errorf("recording administrator password reset audit: %w", err)
+	}
+
+	if err := tx.Commit(); err != nil {
+		return "", fmt.Errorf("committing administrator password reset: %w", err)
+	}
+
+	return username, nil
+}
+
 // UpdateAdminUsername changes the single administrator login name.
 func (s *Store) UpdateAdminUsername(ctx context.Context, username string) error {
 	result, err := s.db.ExecContext(

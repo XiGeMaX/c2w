@@ -26,6 +26,15 @@ func main() {
 }
 
 func run() error {
+	args := os.Args[1:]
+	if len(args) == 1 && (args[0] == "-h" || args[0] == "--help" || args[0] == "help") {
+		printCommandUsage(os.Stdout)
+		return nil
+	}
+	if len(args) > 0 && args[0] != resetAdminPasswordCommand {
+		return fmt.Errorf("unknown command %q; run with --help for usage", args[0])
+	}
+
 	cfg, err := config.Load()
 	if err != nil {
 		return fmt.Errorf("loading configuration: %w", err)
@@ -35,6 +44,16 @@ func run() error {
 		Level: cfg.LogLevel,
 	}))
 	slog.SetDefault(logger)
+
+	if len(args) > 0 {
+		return resetAdminPassword(
+			cfg,
+			args[1:],
+			os.Stdin,
+			os.Stdout,
+			int(os.Stdin.Fd()),
+		)
+	}
 
 	startupContext, startupCancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer startupCancel()

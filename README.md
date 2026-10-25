@@ -33,6 +33,7 @@
 - 管理员可重命名、停用、启用或删除周期组，也可在至少保留一个周期时删除单个周期；删除主周期会自动提升替代主周期，其他成员和员工会话不受影响。
 - 员工锚点只保存在浏览器 `localStorage`，服务端不保存姓名、工号或考勤记录。
 - 支持按月预览、复制制表符分隔的整行考勤，以及下载单行 Excel 工作簿。
+- 支持在服务器本机重置管理员密码，并立即使全部管理员会话失效。
 - 使用 SQLite 持久化数据，启动时自动执行内嵌迁移。
 
 ## 快速部署
@@ -136,6 +137,41 @@ environment:
 ```
 
 通过反向代理提供外部访问时，将端口映射改为 `127.0.0.1:8080:8080`。
+
+## 忘记管理员密码
+
+管理员密码不提供匿名网页重置入口。取得服务器或容器执行权限后，使用本机命令重置：
+
+```bash
+docker compose exec -it c2w /app/duty-attendance reset-admin-password
+```
+
+直接运行二进制或源码时：
+
+```bash
+DATABASE_PATH='./data/attendance.db' ./bin/duty-attendance reset-admin-password
+```
+
+```bash
+DATABASE_PATH='./data/attendance.db' go run ./cmd/server reset-admin-password
+```
+
+命令会隐藏输入并要求连续输入两次新密码，密码至少 6 个字符。重置后：
+
+- 管理员用户名保持不变。
+- 全部管理员登录会话立即失效，需要使用新密码重新登录。
+- 员工会话、访问码、周期和考勤数据不受影响。
+- 数据库审计日志记录一次 `admin.password_reset` 事件，不保存明文密码。
+
+无交互环境可使用 `--password-stdin`，密码只从标准输入读取。不要将密码直接写在命令行参数、脚本参数或仓库文件中：
+
+```bash
+printf '%s\n' "$NEW_ADMIN_PASSWORD" |
+  docker compose exec -T c2w /app/duty-attendance reset-admin-password --password-stdin
+unset NEW_ADMIN_PASSWORD
+```
+
+运行 `docker compose exec -it c2w /app/duty-attendance --help` 可查看完整命令说明。
 
 ## GHCR 自动发布
 
