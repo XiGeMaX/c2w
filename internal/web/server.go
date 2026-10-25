@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
-	"io/fs"
 	"log/slog"
 	"net/http"
 	"path"
@@ -36,6 +35,7 @@ type Server struct {
 	config    config.Config
 	logger    *slog.Logger
 	templates map[string]*template.Template
+	assets    staticAssets
 	limiter   *attemptLimiter
 	now       func() time.Time
 }
@@ -46,7 +46,12 @@ func New(
 	cfg config.Config,
 	logger *slog.Logger,
 ) (*Server, error) {
-	templates, err := loadTemplates()
+	assets, err := loadStaticAssets()
+	if err != nil {
+		return nil, fmt.Errorf("loading static assets: %w", err)
+	}
+
+	templates, err := loadTemplates(assets.version)
 	if err != nil {
 		return nil, err
 	}
@@ -56,6 +61,7 @@ func New(
 		config:    cfg,
 		logger:    logger,
 		templates: templates,
+		assets:    assets,
 		limiter:   newAttemptLimiter(),
 		now:       time.Now,
 	}, nil
@@ -65,15 +71,7 @@ func New(
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 
-	staticContent, err := fs.Sub(staticFS, "static")
-	if err != nil {
-		panic(fmt.Sprintf("preparing embedded static files: %v", err))
-	}
-
-	mux.Handle("GET /static/", http.StripPrefix(
-		"/static/",
-		http.FileServer(http.FS(staticContent)),
-	))
+	mux.HandleFunc("GET /static/", s.assets.serve)
 	mux.HandleFunc("GET /healthz", s.handleHealth)
 	mux.HandleFunc("GET /", s.handleRoot)
 	mux.HandleFunc("GET /access", s.handleAccessPage)
@@ -114,7 +112,7 @@ func (s *Server) Handler() http.Handler {
 	return s.securityHeaders(s.recoverPanics(s.logRequests(s.loadSession(mux))))
 }
 
-func loadTemplates() (map[string]*template.Template, error) {
+func loadTemplates(assetVersion string) (map[string]*template.Template, error) {
 	names := []string{
 		"access.html",
 		"admin.html",
@@ -126,7 +124,9 @@ func loadTemplates() (map[string]*template.Template, error) {
 
 	templates := make(map[string]*template.Template, len(names))
 	for _, name := range names {
-		parsed, err := template.New("layout.html").ParseFS(
+		parsed, err := template.New("layout.html").Funcs(template.FuncMap{
+			"assetVersion": func() string { return assetVersion },
+		}).ParseFS(
 			templateFS,
 			"templates/layout.html",
 			path.Join("templates", name),

@@ -133,28 +133,40 @@
   }
 
   async function preview(anchor) {
-    const response = await fetch("/api/preview", {
-      method: "POST",
-      headers: {
-        Accept: "application/json",
-        "Content-Type": "application/json",
-        "X-CSRF-Token": csrf,
-      },
-      body: JSON.stringify({
-        revisionId: Number(anchor.revisionId),
-        anchorDate: anchor.anchorDate,
-        post: anchor.post,
-      }),
-    });
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 15000);
+    try {
+      const response = await fetch("/api/preview", {
+        method: "POST",
+        headers: {
+          Accept: "application/json",
+          "Content-Type": "application/json",
+          "X-CSRF-Token": csrf,
+        },
+        body: JSON.stringify({
+          revisionId: Number(anchor.revisionId),
+          anchorDate: anchor.anchorDate,
+          post: anchor.post,
+        }),
+        signal: controller.signal,
+      });
 
-    const body = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      const error = new Error(body.error || "班表暂时无法读取");
-      error.status = response.status;
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const error = new Error(body.error || "班表暂时无法读取");
+        error.status = response.status;
+        throw error;
+      }
+
+      return body;
+    } catch (error) {
+      if (error.name === "AbortError") {
+        throw new Error("网络响应超时，请稍后重试");
+      }
       throw error;
+    } finally {
+      window.clearTimeout(timeout);
     }
-
-    return body;
   }
 
   function initEmployee() {
@@ -952,26 +964,51 @@
       return `${month}月${day}日 · ${post}`;
     }
 
+    function appendCalendarRows(cells) {
+      const rowCount = Math.ceil(cells.length / 7);
+      for (let rowIndex = 0; rowIndex < rowCount; rowIndex += 1) {
+        const row = document.createElement("div");
+        row.className = "calendar-row";
+        row.setAttribute("role", "row");
+        for (let column = 0; column < 7; column += 1) {
+          const cellIndex = rowIndex * 7 + column;
+          const cell = cells[cellIndex] || document.createElement("div");
+          if (!cells[cellIndex]) {
+            cell.className = "calendar-placeholder";
+            cell.style.setProperty("--cell-index", cellIndex);
+            cell.setAttribute("aria-hidden", "true");
+          }
+          row.append(cell);
+        }
+        calendar.append(row);
+      }
+      calendar.setAttribute("aria-rowcount", String(rowCount));
+      calendar.setAttribute("aria-colcount", "7");
+    }
+
     function renderCalendarSkeleton() {
       calendar.replaceChildren();
+      const placeholders = [];
       for (let index = 0; index < 35; index += 1) {
         const placeholder = document.createElement("div");
         placeholder.className = "calendar-placeholder";
         placeholder.style.setProperty("--cell-index", index);
         placeholder.setAttribute("aria-hidden", "true");
-        calendar.append(placeholder);
+        placeholders.push(placeholder);
       }
+      appendCalendarRows(placeholders);
     }
 
     function renderCalendar(data) {
       calendar.replaceChildren();
+      const cells = [];
 
       for (let index = 0; index < data.firstWeekday; index += 1) {
         const placeholder = document.createElement("div");
         placeholder.className = "calendar-placeholder";
         placeholder.style.setProperty("--cell-index", index);
         placeholder.setAttribute("aria-hidden", "true");
-        calendar.append(placeholder);
+        cells.push(placeholder);
       }
 
       const now = new Date();
@@ -983,6 +1020,7 @@
         cell.className = `calendar-cell ${shiftClass(item.label)}`;
         cell.style.setProperty("--cell-index", data.firstWeekday + index);
         cell.dataset.day = String(item.day);
+        cell.setAttribute("role", "gridcell");
         cell.tabIndex = -1;
         if (isCurrentMonth && now.getDate() === item.day) {
           cell.classList.add("is-today");
@@ -1005,9 +1043,10 @@
         post.textContent = item.post || "";
 
         cell.append(number, mark, post);
-        calendar.append(cell);
+        cells.push(cell);
       }
 
+      appendCalendarRows(cells);
       calendarShell.setAttribute("aria-busy", "false");
     }
 
@@ -1166,7 +1205,9 @@
       syncAttendanceCopy(data);
       syncWorkHours(data);
       renderConflicts(data);
-      anchorSummary.textContent = formatAnchorSummary(anchor.anchorDate, anchor.post);
+      const summary = formatAnchorSummary(anchor.anchorDate, anchor.post);
+      anchorSummary.textContent = summary;
+      anchorSummary.title = summary;
       exportAnchorRevision.value = String(anchor.revisionId);
       exportDate.value = anchor.anchorDate;
       exportPhase.value = String(data.phase);

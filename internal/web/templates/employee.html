@@ -140,9 +140,9 @@
         <div class="work-hours-total" aria-live="polite">
           <span>本月工时</span>
           <strong id="work-hours-total">0</strong>
-          <span>小时</span>
+          <span>h</span>
           <label class="copy-hours-toggle" for="copy-include-hours">
-            <span>复制含工时</span>
+            <span>含工时</span>
             <input
               class="visually-hidden"
               id="copy-include-hours"
@@ -160,7 +160,7 @@
         </div>
       </div>
       <p class="schedule-check-note">
-        请核对后使用。与实际班次有出入时，请使用编辑功能修改。
+        请核对后使用；如有出入，请点“编辑”修改。
       </p>
     </div>
 
@@ -179,7 +179,12 @@
       <div class="calendar-weekdays" aria-hidden="true">
         <span>日</span><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span>
       </div>
-      <div class="calendar-grid" id="calendar-grid"></div>
+      <div
+        class="calendar-grid"
+        id="calendar-grid"
+        role="grid"
+        aria-label="{{.MonthTitle}}考勤预览"
+      ></div>
     </div>
 
     <div

@@ -3,16 +3,16 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
   <meta name="color-scheme" content="light">
   <meta name="theme-color" content="#f3f5f0">
   <meta name="csrf-token" content="{{.CSRFToken}}">
   <title>{{.Title}} · 值班考勤</title>
-  <link rel="icon" href="/static/brand/cycle-mark.svg" type="image/svg+xml" sizes="any">
-  <link rel="icon" href="/static/brand/cycle-mark-32.png" type="image/png" sizes="32x32">
-  <link rel="apple-touch-icon" href="/static/brand/cycle-mark-180.png" sizes="180x180">
-  <link rel="stylesheet" href="/static/app.css">
-  <script src="/static/app.js" defer></script>
+  <link rel="icon" href="/static/brand/cycle-mark.svg?v={{assetVersion}}" type="image/svg+xml" sizes="any">
+  <link rel="icon" href="/static/brand/cycle-mark-32.png?v={{assetVersion}}" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="/static/brand/cycle-mark-180.png?v={{assetVersion}}" sizes="180x180">
+  <link rel="stylesheet" href="/static/app.css?v={{assetVersion}}">
+  <script src="/static/app.js?v={{assetVersion}}" defer></script>
 </head>
 <body class="{{.BodyClass}}" data-page="{{.Page}}">
   <a class="skip-link" href="#main">跳到主要内容</a>

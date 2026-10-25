@@ -94,12 +94,15 @@ func TestBrandIconIsAvailableToEveryPage(t *testing.T) {
 		t.Fatalf("reading response body: %v", err)
 	}
 	for _, fragment := range []string{
-		`href="/static/brand/cycle-mark.svg"`,
+		`href="/static/brand/cycle-mark.svg?v=`,
 		`class="wordmark-mark"`,
 	} {
 		if !strings.Contains(string(body), fragment) {
 			t.Fatalf("layout does not contain %q", fragment)
 		}
+	}
+	if got := response.Header.Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("page Cache-Control = %q, want no-store", got)
 	}
 
 	icon, err := client.Get(server.URL + "/static/brand/cycle-mark.svg")
