@@ -2457,6 +2457,11 @@ a:focus-visible {
     padding-top: calc(8px + env(safe-area-inset-top, 0px));
   }
 
+  [data-page="employee"] {
+    display: flex;
+    flex-direction: column;
+  }
+
   main {
     padding-right: calc(12px + env(safe-area-inset-right, 0px));
     padding-bottom: calc(36px + env(safe-area-inset-bottom, 0px));
@@ -2491,15 +2496,29 @@ a:focus-visible {
   }
 
   [data-page="employee"] main {
+    display: flex;
     min-height: 0;
+    flex: 1 1 auto;
+    flex-direction: column;
     padding-right: calc(9px + env(safe-area-inset-right, 0px));
     padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px));
     padding-left: calc(9px + env(safe-area-inset-left, 0px));
   }
 
   [data-page="employee"] .employee-stage {
+    display: flex;
     width: 100%;
+    flex: 1 1 auto;
+    flex-direction: column;
     padding-top: clamp(8px, 2.4dvh, 18px);
+  }
+
+  [data-page="employee"] .schedule-panel:not([hidden]) {
+    display: flex;
+    min-height: 0;
+    flex: 1 1 auto;
+    flex-direction: column;
+    justify-content: space-between;
   }
 
   .auth-form,
@@ -2799,10 +2818,13 @@ a:focus-visible {
 
   .calendar-weekdays,
   .calendar-grid {
-    gap: clamp(3px, 0.8dvh, 7px);
+    gap: clamp(3px, 0.8dvh, 9px);
   }
 
   .calendar-shell {
+    display: flex;
+    min-height: 0;
+    flex-direction: column;
     padding-top: clamp(7px, 1.7dvh, 14px);
   }
 
@@ -2811,9 +2833,13 @@ a:focus-visible {
     font-size: 0.64rem;
   }
 
+  [data-page="employee"] .calendar-grid {
+    min-height: 0;
+  }
+
   .calendar-cell,
   .calendar-placeholder {
-    height: clamp(40px, calc(10dvh - 17px), 60px);
+    height: clamp(50px, calc((100dvh - 366px) / 5), 88px);
     min-height: 0;
   }
 
@@ -2839,7 +2865,9 @@ a:focus-visible {
   }
 
   .export-form {
-    margin-top: clamp(14px, 3dvh, 24px);
+    flex: 0 0 auto;
+    margin-top: 0;
+    padding-top: clamp(14px, 3dvh, 24px);
   }
 
   .calendar-shift-picker {
@@ -2969,7 +2997,8 @@ a:focus-visible {
   }
 
   .export-form {
-    margin-top: 12px;
+    margin-top: 0;
+    padding-top: 12px;
   }
 }
 
