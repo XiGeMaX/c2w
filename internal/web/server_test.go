@@ -1061,6 +1061,16 @@ func TestAdminPublishesAndDeletesAppendedTimelineSegment(t *testing.T) {
 	loginAsAdmin(t, adminClient, server.URL)
 	adminCSRF := sessionCSRF(t, adminClient, persistence, server.URL)
 
+	location, err := time.LoadLocation("Asia/Shanghai")
+	if err != nil {
+		t.Fatalf("time.LoadLocation() error = %v", err)
+	}
+	now := time.Now().In(location)
+	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, location)
+	monthEnd := monthStart.AddDate(0, 1, -1)
+	firstAnchor := monthStart.AddDate(0, 0, 15)
+	secondAnchor := monthStart.AddDate(0, 0, 19)
+
 	firstToken := makeTestShare(t)
 	secondToken := makeTestShareWithCycle(t, []any{
 		[]any{"w", "24班", "00:00", "00:00", "amber", nil, 1, "南门"},
@@ -1097,10 +1107,10 @@ func TestAdminPublishesAndDeletesAppendedTimelineSegment(t *testing.T) {
 		"share_token_1":    {secondToken},
 		"revision_0":       {"0"},
 		"revision_1":       {"0"},
-		"start_0":          {"2026-10-01"},
-		"end_0":            {"2026-10-15"},
-		"start_1":          {"2026-10-16"},
-		"end_1":            {"2026-10-31"},
+		"start_0":          {monthStart.Format(time.DateOnly)},
+		"end_0":            {firstAnchor.AddDate(0, 0, -1).Format(time.DateOnly)},
+		"start_1":          {firstAnchor.Format(time.DateOnly)},
+		"end_1":            {monthEnd.Format(time.DateOnly)},
 		"access_code":      {accessCode},
 		"export_0_0":       {"白班"},
 		"post_0_0":         {"北闸"},
@@ -1173,7 +1183,7 @@ func TestAdminPublishesAndDeletesAppendedTimelineSegment(t *testing.T) {
 		employeeCSRF,
 		previewRequest{
 			RevisionID: timeline.Segments[1].RevisionID,
-			AnchorDate: "2026-10-16",
+			AnchorDate: firstAnchor.Format(time.DateOnly),
 			Post:       "南门",
 		},
 	)
@@ -1184,7 +1194,7 @@ func TestAdminPublishesAndDeletesAppendedTimelineSegment(t *testing.T) {
 	}
 	previewHTTPResponse.Body.Close()
 	if previewHTTPResponse.StatusCode != http.StatusOK ||
-		len(crossSegmentPreview.Days) != 31 ||
+		len(crossSegmentPreview.Days) != monthEnd.Day() ||
 		crossSegmentPreview.Days[15].Label != "24班" {
 		t.Fatalf("cross-segment preview = %#v, status = %d",
 			crossSegmentPreview, previewHTTPResponse.StatusCode)
@@ -1193,7 +1203,7 @@ func TestAdminPublishesAndDeletesAppendedTimelineSegment(t *testing.T) {
 	exportResponse, err := employeeClient.PostForm(server.URL+"/app/export", url.Values{
 		"_csrf":              {employeeCSRF},
 		"anchor_revision_id": {formatID(timeline.Segments[1].RevisionID)},
-		"anchor_date":        {"2026-10-16"},
+		"anchor_date":        {firstAnchor.Format(time.DateOnly)},
 		"phase":              {strconv.Itoa(crossSegmentPreview.Phase)},
 	})
 	if err != nil {
@@ -1266,7 +1276,7 @@ func TestAdminPublishesAndDeletesAppendedTimelineSegment(t *testing.T) {
 		employeeCSRF,
 		previewRequest{
 			RevisionID: timeline.Segments[1].RevisionID,
-			AnchorDate: "2026-10-20",
+			AnchorDate: secondAnchor.Format(time.DateOnly),
 			Post:       "南门",
 		},
 	)
