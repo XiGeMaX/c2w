@@ -333,7 +333,10 @@ h2 {
 .auth-intro h1 span:last-child {
   margin-left: 0.78em;
   color: transparent;
+  -webkit-text-fill-color: transparent;
   -webkit-text-stroke: 1.1px #263b34;
+  paint-order: stroke fill;
+  text-rendering: geometricPrecision;
 }
 
 .auth-lede {
@@ -1374,8 +1377,8 @@ summary:focus-visible,
 }
 
 #copy-include-hours:checked + .copy-hours-switch {
-  background: var(--brand-brass);
-  border-color: var(--brand-brass);
+  background: var(--green);
+  border-color: var(--green-strong);
 }
 
 .work-hours-breakdown {
@@ -1792,6 +1795,10 @@ summary:focus-visible,
 
   .auth-intro h1 span:last-child {
     margin-left: 0.62em;
+    color: var(--muted);
+    -webkit-text-fill-color: currentColor;
+    -webkit-text-stroke: 0;
+    filter: none;
   }
 
   .auth-lede {
@@ -1977,6 +1984,28 @@ summary:focus-visible,
   [data-page="employee"] .employee-stage {
     width: 100%;
     padding-top: 24px;
+  }
+
+  .date-wheel-shell {
+    height: clamp(174px, calc(55dvh - 210px), 300px);
+  }
+
+  .post-wheel-shell {
+    height: clamp(138px, calc(45dvh - 176px), 250px);
+  }
+
+  .date-wheel-selection,
+  .post-wheel-selection {
+    top: calc(50% - 21px);
+  }
+
+  .date-wheel,
+  .post-wheel {
+    padding-block: clamp(66px, calc(27.5dvh - 126px), 129px);
+  }
+
+  .post-wheel {
+    padding-block: clamp(48px, calc(22.5dvh - 109px), 104px);
   }
 
   .employee-stage .stage-heading {
@@ -2228,7 +2257,7 @@ summary:focus-visible,
   }
 
   .date-wheel-shell {
-    height: 138px;
+    height: clamp(170px, calc(46.2dvh - 112.7px), 220px);
   }
 
   .date-wheel-shell::before,
@@ -2237,15 +2266,15 @@ summary:focus-visible,
   }
 
   .date-wheel-selection {
-    top: 48px;
+    top: calc(50% - 21px);
   }
 
   .date-wheel {
-    padding-block: 48px;
+    padding-block: clamp(64px, calc(23.1dvh - 77.35px), 89px);
   }
 
   .post-wheel-shell {
-    height: 112px;
+    height: clamp(140px, calc(41.5dvh - 114.8px), 184px);
   }
 
   .post-wheel-shell::before,
@@ -2254,11 +2283,11 @@ summary:focus-visible,
   }
 
   .post-wheel-selection {
-    top: 35px;
+    top: calc(50% - 21px);
   }
 
   .post-wheel {
-    padding-block: 35px;
+    padding-block: clamp(49px, calc(20.75dvh - 78.4px), 71px);
   }
 
   .date-today-button {
