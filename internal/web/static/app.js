@@ -9,11 +9,19 @@
 
   function animateIn(
     element,
-    { distance = 12, scale = 0.992, duration = 440, delay = 0 } = {},
+    {
+      distance = 12,
+      scale = 0.992,
+      blur = 6,
+      duration = 440,
+      delay = 0,
+    } = {},
   ) {
     if (!element || !supportsWebAnimations) return;
     element.getAnimations().forEach((animation) => {
-      if (animation.id === "ui-enter") animation.cancel();
+      if (animation.id === "ui-enter" || animation.id === "ui-close") {
+        animation.cancel();
+      }
     });
 
     if (reduceMotion) {
@@ -30,16 +38,18 @@
         {
           opacity: 0,
           transform: `translate3d(0, ${distance}px, 0) scale(${scale})`,
+          filter: `blur(${blur}px)`,
         },
         {
           opacity: 1,
           transform: "translate3d(0, 0, 0) scale(1)",
+          filter: "blur(0px)",
         },
       ],
       {
         duration,
         delay,
-        easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+        easing: "cubic-bezier(0.16, 1, 0.3, 1)",
         fill: "backwards",
       },
     );
@@ -186,6 +196,7 @@
     const todayButton = document.getElementById("anchor-today");
     const postSelect = document.getElementById("anchor-post");
     const postWheel = document.getElementById("anchor-post-wheel");
+    const postWheelShell = postWheel?.closest(".post-wheel-shell");
     const submitButton = document.getElementById("anchor-submit");
     const shiftChip = document.getElementById("anchor-shift");
     const anchorError = document.getElementById("anchor-error");
@@ -232,6 +243,7 @@
       !todayButton ||
       !postSelect ||
       !postWheel ||
+      !postWheelShell ||
       !submitButton ||
       !shiftChip ||
       !anchorError ||
@@ -297,11 +309,16 @@
     }
 
     function updateShiftChip() {
+      const confirmed = postSelect.dataset.confirmed === "true";
       const label = selectedLabel();
       shiftChip.className = "shift-chip";
-      shiftChip.textContent = label;
-      if (!label) return;
+      if (!label || !confirmed) {
+        shiftChip.textContent = "待确认";
+        shiftChip.classList.add("is-visible", "is-pending");
+        return;
+      }
 
+      shiftChip.textContent = label;
       shiftChip.classList.add("is-visible", shiftClass(label));
     }
 
@@ -656,6 +673,7 @@
       const centeredPosition = centeredPostPosition();
       lastCenteredPostPosition = centeredPosition;
       let activeOption = null;
+      postWheelShell.classList.toggle("is-unconfirmed", !postConfirmed);
 
       if (postConfirmed) {
         postSelect.value = selected.value;
@@ -669,10 +687,12 @@
         const position =
           Number(option.dataset.postCopy) * postItems.length +
           Number(option.dataset.postIndex);
-        const isSelected = position === centeredPosition;
+        const isCentered = position === centeredPosition;
+        const isSelected = postConfirmed && isCentered;
+        option.classList.toggle("is-centered", isCentered);
         option.classList.toggle("is-selected", isSelected);
         option.setAttribute("aria-selected", String(isSelected));
-        if (isSelected) activeOption = option;
+        if (isCentered) activeOption = option;
       });
 
       if (activeOption) {
@@ -682,7 +702,9 @@
       }
       postWheel.setAttribute(
         "aria-valuetext",
-        `${selected.post}，${selected.label}`,
+        postConfirmed
+          ? `${selected.post}，${selected.label}`
+          : "岗位尚未确认",
       );
       updateAnchorState();
     }
@@ -1088,11 +1110,40 @@
     }
 
     function closeShiftPicker() {
-      shiftPicker.hidden = true;
+      if (shiftPicker.hidden) return;
+      const selectedCell = calendar.querySelector(
+        ".calendar-cell.is-selected-for-edit",
+      );
       selectedEditDay = 0;
       calendar
         .querySelectorAll(".calendar-cell.is-selected-for-edit")
         .forEach((cell) => cell.classList.remove("is-selected-for-edit"));
+
+      if (!supportsWebAnimations || reduceMotion) {
+        shiftPicker.hidden = true;
+        return;
+      }
+
+      shiftPicker.getAnimations().forEach((animation) => {
+        if (animation.id === "ui-enter") animation.cancel();
+      });
+      const closing = shiftPicker.animate(
+        [
+          { opacity: 1, transform: "translate3d(0, 0, 0) scale(1)", filter: "blur(0px)" },
+          { opacity: 0, transform: "translate3d(0, 8px, 0) scale(0.985)", filter: "blur(5px)" },
+        ],
+        {
+          duration: 150,
+          easing: "cubic-bezier(0.4, 0, 1, 1)",
+          fill: "forwards",
+        },
+      );
+      closing.id = "ui-close";
+      closing.onfinish = () => {
+        shiftPicker.hidden = true;
+        closing.cancel();
+        selectedCell?.focus({ preventScroll: true });
+      };
     }
 
     function syncShiftPickerOptions() {
@@ -1120,7 +1171,12 @@
       cell?.classList.add("is-selected-for-edit");
       syncShiftPickerOptions();
       shiftPicker.hidden = false;
-      animateIn(shiftPicker, { distance: 18, scale: 0.99, duration: 340 });
+      animateIn(shiftPicker, {
+        distance: 16,
+        scale: 0.975,
+        blur: 10,
+        duration: 280,
+      });
       shiftOptions[0]?.focus({ preventScroll: true });
       announce(`${currentAttendance.month}月${day}日，请选择班次`);
     }

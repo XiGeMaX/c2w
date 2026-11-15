@@ -374,7 +374,7 @@ a:focus-visible {
   background: var(--green-strong);
   box-shadow:
     0 1px 0 rgb(255 255 255 / 16%) inset,
-    0 8px 22px -12px rgb(24 77 56 / 64%);
+    0 8px 22px -12px rgb(8 24 18 / 24%);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -382,7 +382,7 @@ a:focus-visible {
     background: var(--green);
     box-shadow:
       0 1px 0 rgb(255 255 255 / 16%) inset,
-      0 12px 26px -12px rgb(24 77 56 / 58%);
+      0 12px 26px -12px rgb(8 24 18 / 20%);
     transform: translateY(-1px);
   }
 }
@@ -928,8 +928,8 @@ a:focus-visible {
   padding: 9px 11px;
   color: color-mix(in srgb, var(--ink) 74%, var(--muted));
   background: color-mix(in srgb, #f4e2b5 42%, var(--surface-raised));
-  border-left: 2px solid #b58a2d;
-  border-radius: 0 8px 8px 0;
+  border: 1px solid color-mix(in srgb, #b58a2d 32%, transparent);
+  border-radius: 8px;
   font-size: 0.72rem;
   line-height: 1.5;
 }

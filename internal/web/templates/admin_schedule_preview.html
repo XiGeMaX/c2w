@@ -1,9 +1,11 @@
 {{define "content"}}
 <section class="admin-stage preview-stage">
-  <header class="stage-heading stage-heading-wide">
-    <p class="stage-context">{{if .IsUpdate}}管理并行周期组{{else}}新建并行周期组{{end}}</p>
+  <header class="stage-heading stage-heading-wide preview-masthead">
     <h1>{{.TimelineTitle}}</h1>
-    <p class="stage-meta" data-timeline-cycle-count>{{.CycleCount}} 个周期 · 同一自然日并行计算</p>
+    <p class="stage-meta">
+      {{if .IsUpdate}}管理并行周期组{{else}}发布新的并行周期组{{end}}
+      <span data-timeline-cycle-count>{{.CycleCount}} 个周期 · 同一自然日并行计算</span>
+    </p>
   </header>
 
   <div class="preview-note">

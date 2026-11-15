@@ -1,13 +1,19 @@
 {{define "content"}}
 <section class="admin-stage">
-  <header class="stage-heading stage-heading-wide">
-    <p class="stage-context">管理</p>
-    <h1>周期与访问</h1>
+  <header class="stage-heading admin-masthead">
+    <div class="admin-masthead-copy">
+      <h1>周期与访问</h1>
+      <p class="stage-meta">发布、核对并维护当前并行周期组。</p>
+    </div>
+    <div class="masthead-axis" aria-hidden="true">
+      <span></span>
+      <i></i>
+    </div>
   </header>
 
   {{if .Notice}}<p class="notice" role="status">{{.Notice}}</p>{{end}}
 
-  <dl class="status-strip">
+  <dl class="status-strip" aria-label="周期概览">
     <div>
       <dt>周期总数</dt>
       <dd>{{.CycleCount}}</dd>
@@ -28,7 +34,7 @@
 
   <section class="admin-section admin-section-wide" aria-labelledby="publish-heading">
     <header>
-      <h2 id="publish-heading">新建并行周期组</h2>
+      <h2 id="publish-heading">新建周期组</h2>
       <p>每行粘贴一个 Sloop 分享链接，可一次解析多个独立周期，并在下一步指定主周期。</p>
     </header>
     <form method="post" action="/admin/schedule/preview" class="stack-form publish-intake">

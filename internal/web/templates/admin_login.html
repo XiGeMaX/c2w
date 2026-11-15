@@ -1,38 +1,49 @@
 {{define "content"}}
 <section class="access-stage access-stage-admin">
-  <header class="stage-heading">
-    <p class="stage-context">管理入口</p>
-    <h1>管理员登录</h1>
-  </header>
+  <div class="auth-layout auth-layout-admin">
+    <header class="auth-intro">
+      <h1><span>周期</span><span>控制台</span></h1>
+      <p class="auth-lede">发布周期组，维护访问码与当月班表。</p>
+      <div class="auth-orbit is-admin" aria-hidden="true">
+        <span></span>
+      </div>
+    </header>
 
-  {{if .Notice}}<p class="notice" role="status">{{.Notice}}</p>{{end}}
-  {{if .Error}}<p class="form-error" role="alert">{{.Error}}</p>{{end}}
+    <div class="auth-workspace">
+      {{if .Notice}}<p class="notice" role="status">{{.Notice}}</p>{{end}}
+      {{if .Error}}<p class="form-error" role="alert">{{.Error}}</p>{{end}}
 
-  <form class="auth-form" method="post" action="/admin/login">
-    <input type="hidden" name="_csrf" value="{{.CSRFToken}}">
-    <label class="field-label" for="admin-username">用户名</label>
-    <input
-      class="code-input"
-      id="admin-username"
-      name="username"
-      type="text"
-      autocomplete="username"
-      autocapitalize="none"
-      spellcheck="false"
-      autofocus
-      required
-    >
-    <label class="field-label" for="admin-password">密码</label>
-    <input
-      class="code-input"
-      id="admin-password"
-      name="password"
-      type="password"
-      autocomplete="current-password"
-      required
-    >
-    <button class="primary-button" type="submit">登录</button>
-  </form>
+      <form class="auth-form" method="post" action="/admin/login">
+        <div class="auth-form-heading">
+          <h2>管理员登录</h2>
+          <a href="/access">访问码登录入口</a>
+        </div>
+        <input type="hidden" name="_csrf" value="{{.CSRFToken}}">
+        <label class="field-label" for="admin-username">用户名</label>
+        <input
+          class="code-input"
+          id="admin-username"
+          name="username"
+          type="text"
+          autocomplete="username"
+          autocapitalize="none"
+          spellcheck="false"
+          autofocus
+          required
+        >
+        <label class="field-label" for="admin-password">密码</label>
+        <input
+          class="code-input"
+          id="admin-password"
+          name="password"
+          type="password"
+          autocomplete="current-password"
+          required
+        >
+        <button class="primary-button" type="submit">进入控制台</button>
+      </form>
+    </div>
+  </div>
 </section>
 {{end}}
 

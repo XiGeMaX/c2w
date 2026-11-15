@@ -1,32 +1,42 @@
 {{define "content"}}
 <section class="access-stage">
-  <header class="stage-heading">
-    <p class="stage-context">本月考勤</p>
-    <h1>输入访问码</h1>
-  </header>
+  <div class="auth-layout">
+    <header class="auth-intro">
+      <h1><span>本月</span><span>考勤</span></h1>
+      <p class="auth-lede">输入访问码，定位最近一次上班记录。</p>
+      <div class="auth-orbit" aria-hidden="true">
+        <span></span>
+      </div>
+    </header>
 
-  {{if .Notice}}<p class="notice" role="status">{{.Notice}}</p>{{end}}
-  {{if .Error}}<p class="form-error" role="alert">{{.Error}}</p>{{end}}
+    <div class="auth-workspace">
+      {{if .Notice}}<p class="notice" role="status">{{.Notice}}</p>{{end}}
+      {{if .Error}}<p class="form-error" role="alert">{{.Error}}</p>{{end}}
 
-  <form class="auth-form" method="post" action="/access">
-    <input type="hidden" name="_csrf" value="{{.CSRFToken}}">
-    <label class="field-label" for="access-code">访问码</label>
-    <input
-      class="code-input"
-      id="access-code"
-      name="access_code"
-      type="password"
-      inputmode="text"
-      autocomplete="current-password"
-      autocapitalize="none"
-      spellcheck="false"
-      autofocus
-      required
-    >
-    <button class="primary-button" type="submit">进入</button>
-  </form>
+      <form class="auth-form" method="post" action="/access">
+        <div class="auth-form-heading">
+          <h2 id="access-code-heading">访问码</h2>
+        </div>
+        <input type="hidden" name="_csrf" value="{{.CSRFToken}}">
+        <input
+          class="code-input"
+          id="access-code"
+          name="access_code"
+          type="password"
+          inputmode="text"
+          autocomplete="current-password"
+          autocapitalize="none"
+          spellcheck="false"
+          aria-labelledby="access-code-heading"
+          autofocus
+          required
+        >
+        <button class="primary-button" type="submit">进入本月班表</button>
+      </form>
 
-  <a class="management-entry quiet-button" href="/admin/login">管理入口</a>
+      <a class="management-entry quiet-button" href="/admin/login">管理员登录</a>
+    </div>
+  </div>
 </section>
 {{end}}
 

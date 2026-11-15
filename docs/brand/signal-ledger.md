@@ -1,0 +1,11 @@
+# Signal Ledger
+
+Signal Ledger treats time as a substance that can be observed without being frozen. Form begins with a single calibrated axis: concentric traces, interrupted arcs, and evenly placed marks imply a system already in motion. Space is not empty; it is the measured interval between events. Every alignment should feel the product of deep expertise, with margins and transitions adjusted far beyond what the eye can name.
+
+The palette is mineral rather than decorative. Graphite is reserved for ink, type, and hairline calibration; it never settles into a heavy slab. Cool paper supplies a stable reading field, luminous frosted glass carries functional layers, oxidized teal behaves like live instrument illumination, and a sparing brass signal marks the one point that requires attention. These colors never drift into ornamental gradients; depth comes from material response, precise value separation, and the disciplined accumulation of small marks.
+
+Scale moves between the intimate and the institutional. Tiny reference labels sit against large quiet fields, while dense bands of notation create rhythm like a timetable or a scientific plate. Typography is sparse and clinical, integrated into the composition as measurement rather than explanation. Nothing is centered by habit; every mass is balanced against a deliberate counterweight.
+
+Composition follows an off-center orbit. Straight rules establish dependable order, then a single arc breaks their rigidity to suggest movement and human presence. Repeated hairline geometry rewards sustained viewing, but the overall image remains legible at a glance. The finished surface must look meticulously crafted, labored over with care, and resolved by someone at the absolute top of the field.
+
+Material is quiet but exact: cold paper grain, clear frosted glass, softly brushed metal, and a faint transferred-ink texture. Functional surfaces should feel light enough to preserve the paper field beneath them while a bright edge and restrained shadow hold them above the page. No shape should appear accidental, no edge should look unconsidered, and no detail should compete with the central signal. The result should feel like an artifact from an imaginary discipline, painstakingly calibrated until every interval, endpoint, and interruption belongs.

@@ -10,8 +10,8 @@
 >
   <section class="anchor-panel" id="anchor-panel" aria-labelledby="anchor-title">
     <header class="stage-heading stage-heading-wide">
-      <p class="stage-context">{{.MonthTitle}}</p>
       <h1 id="anchor-title">定位我的班表</h1>
+      <p class="stage-meta">{{.MonthTitle}} · 选择最近一次上班记录</p>
     </header>
 
     {{if not .HasSchedule}}
@@ -223,8 +223,21 @@
       <input type="hidden" name="phase" id="export-phase">
       <input type="hidden" name="edits" id="export-edits">
       <div class="export-actions">
-        <button class="primary-button" id="copy-button" type="button">复制整行考勤</button>
-        <button class="secondary-button" id="export-button" type="submit">下载 Excel</button>
+        <button class="primary-button" id="copy-button" type="button">
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <rect x="9" y="9" width="11" height="11" rx="2"></rect>
+            <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+          </svg>
+          <span>复制整行考勤</span>
+        </button>
+        <button class="secondary-button" id="export-button" type="submit">
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <path d="M12 3v12"></path>
+            <path d="m7 10 5 5 5-5"></path>
+            <path d="M5 21h14"></path>
+          </svg>
+          <span>下载 Excel</span>
+        </button>
       </div>
     </form>
   </section>
