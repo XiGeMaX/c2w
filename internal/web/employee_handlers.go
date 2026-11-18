@@ -49,7 +49,7 @@ type previewRequest struct {
 type previewResponse struct {
 	RevisionID        int64             `json:"revisionId"`
 	PrimaryRevisionID int64             `json:"primaryRevisionId"`
-	Phase             int               `json:"phase,omitempty"`
+	Phase             int               `json:"phase"`
 	Year              int               `json:"year,omitempty"`
 	Month             int               `json:"month,omitempty"`
 	MonthTitle        string            `json:"monthTitle,omitempty"`
@@ -137,6 +137,7 @@ func (s *Server) handleEmployeePage(w http.ResponseWriter, r *http.Request) {
 			CSRFToken: session.CSRFToken,
 			LoggedIn:  true,
 		},
+		GroupID: session.ScheduleGroupID,
 	}
 
 	if errors.Is(err, store.ErrNotFound) {

@@ -243,6 +243,247 @@ select {
   }
 }
 
+.logout-dialog {
+  width: min(calc(100% - 32px), 470px);
+  max-width: none;
+  max-height: calc(100dvh - 32px);
+  margin: auto;
+  padding: 0;
+  overflow: visible;
+  color: var(--ink);
+  background: transparent;
+  border: 0;
+}
+
+.logout-dialog[open] {
+  animation: logout-dialog-enter 280ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.logout-dialog::backdrop {
+  background: rgb(19 34 28 / 24%);
+  backdrop-filter: blur(7px) saturate(90%);
+  animation: logout-backdrop-enter 220ms ease-out both;
+}
+
+.logout-dialog-surface {
+  max-height: calc(100dvh - 32px);
+  padding: 24px;
+  overflow: auto;
+  background: rgb(248 251 248 / 88%);
+  border: 1px solid rgb(255 255 255 / 78%);
+  border-radius: var(--radius-large);
+  box-shadow:
+    0 1px 0 rgb(255 255 255 / 92%) inset,
+    0 1px 2px rgb(13 37 29 / 8%),
+    0 32px 86px -34px rgb(8 29 22 / 54%);
+  backdrop-filter: blur(34px) saturate(142%);
+}
+
+.logout-dialog-heading {
+  margin-bottom: 18px;
+}
+
+.logout-dialog-heading h2 {
+  margin: 0;
+  color: var(--ink);
+  font-size: 1.42rem;
+  font-weight: 680;
+  letter-spacing: -0.025em;
+  line-height: 1.15;
+}
+
+.logout-dialog-heading p {
+  max-width: 38ch;
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 0.82rem;
+  line-height: 1.55;
+}
+
+.logout-options {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.logout-option {
+  position: relative;
+  display: grid;
+  grid-template-columns: 19px minmax(0, 1fr);
+  gap: 11px;
+  align-items: start;
+  padding: 13px 14px;
+  color: var(--ink-soft);
+  background: rgb(255 255 255 / 30%);
+  border: 1px solid rgb(17 38 32 / 12%);
+  border-radius: var(--radius-control);
+  box-shadow: 0 1px 0 rgb(255 255 255 / 64%) inset;
+  cursor: pointer;
+  transition:
+    background-color 160ms ease,
+    border-color 160ms ease,
+    transform 160ms ease;
+}
+
+.logout-option:has(.logout-option-input:checked) {
+  background: rgb(220 236 229 / 72%);
+  border-color: rgb(20 106 94 / 30%);
+  box-shadow:
+    0 1px 0 rgb(255 255 255 / 58%) inset,
+    0 12px 28px -24px rgb(8 53 43 / 38%);
+}
+
+.logout-option:has(.logout-option-input:focus-visible) {
+  outline: 3px solid rgb(22 127 143 / 24%);
+  outline-offset: 2px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .logout-option:hover {
+    background: rgb(255 255 255 / 58%);
+    border-color: rgb(17 38 32 / 20%);
+  }
+
+  .logout-option:has(.logout-option-input:checked):hover {
+    background: rgb(214 234 225 / 82%);
+    border-color: rgb(20 106 94 / 38%);
+  }
+}
+
+.logout-option-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.logout-option-indicator {
+  position: relative;
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+  background: rgb(249 252 249 / 76%);
+  border: 1px solid rgb(17 38 32 / 28%);
+  border-radius: 50%;
+  box-shadow: 0 1px 0 rgb(255 255 255 / 78%) inset;
+}
+
+.logout-option-indicator::after {
+  position: absolute;
+  inset: 3px;
+  background: var(--green);
+  border-radius: 50%;
+  content: "";
+  opacity: 0;
+  transform: scale(0.45);
+  transition:
+    opacity 140ms ease,
+    transform 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.logout-option-input:checked + .logout-option-indicator {
+  border-color: var(--green-strong);
+}
+
+.logout-option-input:checked + .logout-option-indicator::after {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.logout-option-copy {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+
+.logout-option-copy strong {
+  color: var(--ink);
+  font-size: 0.88rem;
+  font-weight: 650;
+  line-height: 1.35;
+}
+
+.logout-option-copy > span {
+  color: var(--muted);
+  font-size: 0.72rem;
+  line-height: 1.45;
+}
+
+.logout-remember {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  margin-top: 12px;
+  padding: 11px 2px 0;
+  border-top: 1px solid var(--line);
+  color: var(--ink-soft);
+  cursor: pointer;
+}
+
+.logout-remember input {
+  width: 17px;
+  height: 17px;
+  flex: 0 0 auto;
+  margin: 2px 0 0;
+  accent-color: var(--green);
+}
+
+.logout-remember > span {
+  display: grid;
+  gap: 1px;
+}
+
+.logout-remember strong {
+  color: var(--ink-soft);
+  font-size: 0.78rem;
+  font-weight: 620;
+}
+
+.logout-remember small {
+  color: var(--muted);
+  font-size: 0.72rem;
+  line-height: 1.45;
+}
+
+.logout-dialog-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 0.72fr) minmax(0, 1.28fr);
+  gap: 9px;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.logout-dialog-actions button {
+  width: 100%;
+}
+
+@keyframes logout-dialog-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0) scale(0.985);
+  }
+
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes logout-backdrop-enter {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
 main {
   z-index: 2;
   width: min(100%, 1180px);
@@ -1770,6 +2011,31 @@ summary:focus-visible,
     font-size: 0.76rem;
   }
 
+  .logout-dialog {
+    width: calc(100% - 20px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
+    margin: auto auto max(10px, env(safe-area-inset-bottom, 0px));
+  }
+
+  .logout-dialog-surface {
+    padding: 18px;
+  }
+
+  .logout-dialog-heading {
+    margin-bottom: 15px;
+  }
+
+  .logout-dialog-heading h2 {
+    font-size: 1.3rem;
+  }
+
+  .logout-option {
+    padding: 12px;
+  }
+
+  .logout-dialog-actions {
+    grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
+  }
+
   main {
     padding-right: calc(12px + env(safe-area-inset-right, 0px));
     padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px));
@@ -2337,6 +2603,11 @@ summary:focus-visible,
     animation: none;
   }
 
+  .logout-dialog[open],
+  .logout-dialog::backdrop {
+    animation: none;
+  }
+
   .calendar-shift-picker {
     transform: none;
   }
@@ -2357,6 +2628,15 @@ summary:focus-visible,
     backdrop-filter: none;
   }
 
+  .logout-dialog-surface {
+    background: var(--surface-raised);
+    backdrop-filter: none;
+  }
+
+  .logout-dialog::backdrop {
+    backdrop-filter: none;
+  }
+
   .calendar-shift-picker {
     background: var(--surface-raised);
     backdrop-filter: none;
@@ -2372,7 +2652,8 @@ summary:focus-visible,
   .schedule-panel:not([hidden]),
   .calendar-cell,
   .timeline-settings,
-  .cycle-table-wrap {
+  .cycle-table-wrap,
+  .logout-dialog-surface {
     border-color: currentColor;
   }
 

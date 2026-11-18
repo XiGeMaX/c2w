@@ -118,6 +118,75 @@ func TestBrandIconIsAvailableToEveryPage(t *testing.T) {
 	}
 }
 
+func TestEmployeeLoginSupportsChineseAccessCode(t *testing.T) {
+	t.Parallel()
+
+	server, persistence, client := newTestServer(t)
+	defer server.Close()
+
+	cycle := publishTestCycle(t, persistence, "值班代码", "中文访问码周期", "北闸")
+	timeline, err := persistence.TimelineByOwnerRevision(
+		context.Background(),
+		cycle.RevisionID,
+	)
+	if err != nil {
+		t.Fatalf("TimelineByOwnerRevision() error = %v", err)
+	}
+
+	response, err := client.Get(server.URL + "/access")
+	if err != nil {
+		t.Fatalf("GET /access error = %v", err)
+	}
+	body, err := io.ReadAll(response.Body)
+	response.Body.Close()
+	if err != nil {
+		t.Fatalf("reading access page: %v", err)
+	}
+	for _, fragment := range []string{
+		`id="access-code"`,
+		`name="access_code"`,
+		`type="text"`,
+		`autocomplete="off"`,
+	} {
+		if !strings.Contains(string(body), fragment) {
+			t.Fatalf("access page does not contain %q", fragment)
+		}
+	}
+	if strings.Contains(string(body), `type="password"`) {
+		t.Fatal("access code input still masks its value")
+	}
+
+	csrfToken := preAuthToken(t, client, server.URL)
+	response, err = client.PostForm(server.URL+"/access", url.Values{
+		"_csrf":       {csrfToken},
+		"access_code": {"值班代码"},
+	})
+	if err != nil {
+		t.Fatalf("POST /access error = %v", err)
+	}
+	body, err = io.ReadAll(response.Body)
+	response.Body.Close()
+	if err != nil {
+		t.Fatalf("reading employee page: %v", err)
+	}
+	if response.StatusCode != http.StatusOK || response.Request.URL.Path != "/app" {
+		t.Fatalf("Chinese access login path = %q, status = %d, body = %s",
+			response.Request.URL.Path, response.StatusCode, body)
+	}
+
+	for _, fragment := range []string{
+		`data-group="` + formatID(timeline.GroupID) + `"`,
+		`id="logout-record-dialog"`,
+		`id="logout-remember-choice"`,
+		`value="keep"`,
+		`value="clear"`,
+	} {
+		if !strings.Contains(string(body), fragment) {
+			t.Fatalf("employee page does not contain %q", fragment)
+		}
+	}
+}
+
 func TestPreviewAndWorkbook(t *testing.T) {
 	t.Parallel()
 
@@ -152,8 +221,16 @@ func TestPreviewAndWorkbook(t *testing.T) {
 		t.Fatalf("preview status = %d, body = %s", response.StatusCode, body)
 	}
 
+	body, err := io.ReadAll(response.Body)
+	if err != nil {
+		t.Fatalf("reading preview response: %v", err)
+	}
+	if !strings.Contains(string(body), `"phase":0`) {
+		t.Fatalf("preview response omits the valid zero phase: %s", body)
+	}
+
 	var preview previewResponse
-	if err := json.NewDecoder(response.Body).Decode(&preview); err != nil {
+	if err := json.Unmarshal(body, &preview); err != nil {
 		t.Fatalf("decoding preview: %v", err)
 	}
 	if preview.Phase != 0 || len(preview.Days) < 28 {

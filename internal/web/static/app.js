@@ -142,6 +142,139 @@
     }
   }
 
+  function initEmployeeLogoutChoice() {
+    const app = document.getElementById("employee-app");
+    const logoutForm = document.querySelector("[data-employee-logout]");
+    const dialog = document.getElementById("logout-record-dialog");
+    const rememberChoice = document.getElementById("logout-remember-choice");
+    const cancelButton = document.getElementById("logout-cancel");
+    const confirmButton = document.getElementById("logout-confirm");
+    const choiceInputs = dialog?.querySelectorAll(
+      'input[name="logout_record_choice"]',
+    );
+    const groupId = Number(app?.dataset.group);
+    if (
+      !logoutForm ||
+      !dialog ||
+      !rememberChoice ||
+      !cancelButton ||
+      !confirmButton ||
+      !choiceInputs?.length ||
+      typeof dialog.showModal !== "function" ||
+      !Number.isFinite(groupId) ||
+      groupId <= 0
+    ) {
+      return;
+    }
+
+    const preferenceKey = `dutyAttendanceLogoutPreferenceV1:${groupId}`;
+    const anchorKey = `dutyAttendanceAnchorV2:${groupId}`;
+    const editPrefix = `dutyAttendanceEditsV1:${groupId}:`;
+    let lastLogoutTrigger = null;
+    let submittingLogout = false;
+
+    function selectedChoice() {
+      return (
+        dialog.querySelector('input[name="logout_record_choice"]:checked')
+          ?.value || "keep"
+      );
+    }
+
+    function readPreference() {
+      try {
+        const value = window.localStorage.getItem(preferenceKey);
+        return value === "keep" || value === "clear" ? value : "";
+      } catch {
+        return "";
+      }
+    }
+
+    function savePreference(choice) {
+      try {
+        if (rememberChoice.checked) {
+          window.localStorage.setItem(preferenceKey, choice);
+        } else {
+          window.localStorage.removeItem(preferenceKey);
+        }
+      } catch {
+        // The logout choice still applies to this session when storage is unavailable.
+      }
+    }
+
+    function clearGroupRecords() {
+      try {
+        window.localStorage.removeItem(anchorKey);
+        const editKeys = [];
+        for (let index = 0; index < window.localStorage.length; index += 1) {
+          const key = window.localStorage.key(index);
+          if (key?.startsWith(editPrefix)) {
+            editKeys.push(key);
+          }
+        }
+        editKeys.forEach((key) => window.localStorage.removeItem(key));
+      } catch {
+        // Logout remains available if browser storage is inaccessible.
+      }
+    }
+
+    function syncChoiceState() {
+      const clear = selectedChoice() === "clear";
+      confirmButton.textContent = clear ? "清除并退出" : "保留并退出";
+      confirmButton.classList.toggle("danger-button", clear);
+      confirmButton.classList.toggle("primary-button", !clear);
+    }
+
+    function openLogoutDialog(event) {
+      event.preventDefault();
+      if (submittingLogout) return;
+
+      const preference = readPreference();
+      const choice = preference || "keep";
+      choiceInputs.forEach((input) => {
+        input.checked = input.value === choice;
+      });
+      rememberChoice.checked = Boolean(preference);
+      syncChoiceState();
+      lastLogoutTrigger = event.submitter || document.activeElement;
+      dialog.showModal();
+      dialog
+        .querySelector('input[name="logout_record_choice"]:checked')
+        ?.focus({ preventScroll: true });
+    }
+
+    function closeLogoutDialog() {
+      dialog.close("cancel");
+    }
+
+    function submitLogout() {
+      if (submittingLogout) return;
+      submittingLogout = true;
+      const choice = selectedChoice();
+      savePreference(choice);
+      if (choice === "clear") {
+        clearGroupRecords();
+      }
+      HTMLFormElement.prototype.submit.call(logoutForm);
+    }
+
+    logoutForm.addEventListener("submit", openLogoutDialog);
+    cancelButton.addEventListener("click", closeLogoutDialog);
+    confirmButton.addEventListener("click", submitLogout);
+    choiceInputs.forEach((input) => {
+      input.addEventListener("change", syncChoiceState);
+    });
+    dialog.addEventListener("close", () => {
+      if (!submittingLogout && lastLogoutTrigger instanceof HTMLElement) {
+        lastLogoutTrigger.focus();
+      }
+    });
+    dialog.addEventListener("click", (event) => {
+      if (event.target === dialog) {
+        closeLogoutDialog();
+      }
+    });
+  }
+
   async function preview(anchor) {
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(), 15000);
@@ -2185,6 +2318,9 @@
     });
   }
 
-  if (page === "employee") initEmployee();
+  if (page === "employee") {
+    initEmployee();
+    initEmployeeLogoutChoice();
+  }
   if (page === "admin" || page === "admin-preview") initAdmin();
 })();
