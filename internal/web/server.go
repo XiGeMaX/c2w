@@ -98,6 +98,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /admin/username", s.requireAdmin(s.handleAdminUsername))
 	mux.HandleFunc("POST /admin/password", s.requireAdmin(s.handleAdminPassword))
 	mux.HandleFunc("POST /admin/mcp", s.requireAdmin(s.handleMCPSettings))
+	mux.HandleFunc("POST /admin/backup", s.requireAdmin(s.handleAdminBackupDownload))
+	mux.HandleFunc("POST /admin/restore", s.requireAdmin(s.handleAdminDataRestore))
 	mux.HandleFunc(
 		"POST /admin/cycles/{id}/access-code",
 		s.requireAdmin(s.handleCycleAccessCode),

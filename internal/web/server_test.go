@@ -766,7 +766,8 @@ func TestAdminUsernameAndPasswordLogin(t *testing.T) {
 	if response.Request.URL.Path != "/admin" || response.StatusCode != http.StatusOK {
 		t.Fatalf("admin login final path = %q, status = %d", response.Request.URL.Path, response.StatusCode)
 	}
-	if !strings.Contains(string(body), "周期与访问") {
+	if !strings.Contains(string(body), "管理控制台") ||
+		!strings.Contains(string(body), `data-admin-tab="operations"`) {
 		t.Fatal("admin page did not render")
 	}
 }
@@ -1429,7 +1430,8 @@ func newTestServer(
 	t.Helper()
 
 	ctx := context.Background()
-	persistence, err := store.Open(ctx, filepath.Join(t.TempDir(), "web.db"))
+	databasePath := filepath.Join(t.TempDir(), "web.db")
+	persistence, err := store.Open(ctx, databasePath)
 	if err != nil {
 		t.Fatalf("store.Open() error = %v", err)
 	}
@@ -1446,7 +1448,7 @@ func newTestServer(
 	}
 
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	app, err := New(persistence, config.Config{}, logger)
+	app, err := New(persistence, config.Config{DatabasePath: databasePath}, logger)
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}

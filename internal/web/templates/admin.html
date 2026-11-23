@@ -1,402 +1,633 @@
 {{define "content"}}
-<section class="admin-stage">
-  <header class="stage-heading admin-masthead">
-    <div class="admin-masthead-copy">
-      <h1>周期与访问</h1>
-      <p class="stage-meta">发布、核对并维护当前并行周期组。</p>
+<section
+  class="admin-stage admin-console"
+  data-admin-stage
+  data-active-panel="{{.ActivePanel}}"
+>
+  <header class="admin-console-header">
+    <div class="admin-console-heading">
+      <p class="stage-context">管理员 · {{.AdminUsername}}</p>
+      <h1>管理控制台</h1>
+      <p class="stage-meta">周期运营、Agent 接入与数据维护分开管理。</p>
     </div>
-    <div class="masthead-axis" aria-hidden="true">
-      <span></span>
-      <i></i>
-    </div>
+    <dl class="admin-summary" aria-label="周期概览">
+      <div>
+        <dt>周期</dt>
+        <dd>{{.CycleCount}}</dd>
+      </div>
+      <div>
+        <dt>使用中</dt>
+        <dd>{{.ActiveCount}}</dd>
+      </div>
+      <div>
+        <dt>累计使用</dt>
+        <dd>{{.TotalUses}}</dd>
+      </div>
+      <div>
+        <dt>累计生成</dt>
+        <dd>{{.TotalGenerations}}</dd>
+      </div>
+    </dl>
   </header>
 
-  {{if .Notice}}<p class="notice" role="status">{{.Notice}}</p>{{end}}
+  {{if .Notice}}<p class="notice admin-notice" role="status">{{.Notice}}</p>{{end}}
 
-  <dl class="status-strip" aria-label="周期概览">
-    <div>
-      <dt>周期总数</dt>
-      <dd>{{.CycleCount}}</dd>
-    </div>
-    <div>
-      <dt>使用中</dt>
-      <dd>{{.ActiveCount}}</dd>
-    </div>
-    <div>
-      <dt>访问码累计使用</dt>
-      <dd>{{.TotalUses}}</dd>
-    </div>
-    <div>
-      <dt>访问码累计生成</dt>
-      <dd>{{.TotalGenerations}}</dd>
-    </div>
-  </dl>
+  <nav class="admin-tabs" role="tablist" aria-label="管理功能分类">
+    <a
+      class="admin-tab {{if eq .ActivePanel "operations"}}is-active{{end}}"
+      id="admin-tab-operations"
+      href="#admin-panel-operations"
+      role="tab"
+      aria-controls="admin-panel-operations"
+      aria-selected="{{if eq .ActivePanel "operations"}}true{{else}}false{{end}}"
+      tabindex="{{if eq .ActivePanel "operations"}}0{{else}}-1{{end}}"
+      data-admin-tab="operations"
+    >
+      <span class="admin-tab-label">周期运营</span>
+      <span class="admin-tab-meta">{{.CycleCount}} 个周期 · {{.ActiveCount}} 使用中</span>
+    </a>
+    <a
+      class="admin-tab {{if eq .ActivePanel "integration"}}is-active{{end}}"
+      id="admin-tab-integration"
+      href="#admin-panel-integration"
+      role="tab"
+      aria-controls="admin-panel-integration"
+      aria-selected="{{if eq .ActivePanel "integration"}}true{{else}}false{{end}}"
+      tabindex="{{if eq .ActivePanel "integration"}}0{{else}}-1{{end}}"
+      data-admin-tab="integration"
+    >
+      <span class="admin-tab-label">接入与数据</span>
+      <span class="admin-tab-meta">{{if .MCP.Enabled}}MCP 运行中{{else}}MCP 已停用{{end}} · 备份恢复</span>
+    </a>
+    <a
+      class="admin-tab {{if eq .ActivePanel "security"}}is-active{{end}}"
+      id="admin-tab-security"
+      href="#admin-panel-security"
+      role="tab"
+      aria-controls="admin-panel-security"
+      aria-selected="{{if eq .ActivePanel "security"}}true{{else}}false{{end}}"
+      tabindex="{{if eq .ActivePanel "security"}}0{{else}}-1{{end}}"
+      data-admin-tab="security"
+    >
+      <span class="admin-tab-label">账户安全</span>
+      <span class="admin-tab-meta">{{.AdminUsername}} · 凭据维护</span>
+    </a>
+  </nav>
 
-  <section class="admin-section admin-section-wide" aria-labelledby="publish-heading">
-    <header>
-      <h2 id="publish-heading">新建周期组</h2>
-      <p>每行粘贴一个 Sloop 分享链接，可一次解析多个独立周期，并在下一步指定主周期。</p>
-    </header>
-    <form method="post" action="/admin/schedule/preview" class="stack-form publish-intake">
-      <input type="hidden" name="_csrf" value="{{.CSRFToken}}">
-      <label class="field-label" for="share-input">分享链接</label>
-      <textarea
-        class="field-input share-input"
-        id="share-input"
-        name="share"
-        rows="4"
-        spellcheck="false"
-        required
-      ></textarea>
-      <button class="primary-button" type="submit">检查并设置访问码</button>
-    </form>
-  </section>
-
-  <section class="admin-section admin-section-wide" aria-labelledby="cycles-heading">
-    <header>
-      <h2 id="cycles-heading">已发布周期</h2>
-      <p>一个访问码进入一个并行周期组；每个周期独立按整月计算，删除周期不会影响其他周期。</p>
-    </header>
-
-    {{if .Cycles}}
-    <div class="cycle-toolbar">
-      <div class="cycle-filters" role="group" aria-label="筛选周期">
-        <button class="cycle-filter is-active" type="button" data-cycle-filter="all" aria-pressed="true">
-          全部 <span>{{.CycleCount}}</span>
-        </button>
-        <button class="cycle-filter" type="button" data-cycle-filter="active" aria-pressed="false">
-          使用中 <span>{{.ActiveCount}}</span>
-        </button>
-        <button class="cycle-filter" type="button" data-cycle-filter="disabled" aria-pressed="false">
-          已停用 <span>{{.DisabledCount}}</span>
-        </button>
-      </div>
-      <div class="cycle-view-tools">
-        <label class="visually-hidden" for="cycle-search">搜索周期</label>
-        <input
-          class="field-input cycle-search-input"
-          id="cycle-search"
-          type="search"
-          placeholder="搜索周期"
-          autocomplete="off"
-        >
-        <label class="visually-hidden" for="cycle-sort">周期排序</label>
-        <select class="field-input cycle-sort-select" id="cycle-sort">
-          <option value="newest">最近发布</option>
-          <option value="name">按名称</option>
-          <option value="uses">按使用次数</option>
-        </select>
-      </div>
-    </div>
-    <p class="cycle-result-count" aria-live="polite">
-      显示 <span data-cycle-visible-count>{{.CycleCount}}</span> / {{.CycleCount}}
-    </p>
-
-    <div class="cycle-list">
-      {{range .Cycles}}
-      <article
-        class="cycle-item {{if not .Active}}is-disabled{{end}}"
-        data-cycle-state="{{if .Active}}active{{else}}disabled{{end}}"
-        data-cycle-search="{{.Title}}"
-        data-cycle-order="{{.GroupID}}"
-        data-cycle-uses="{{.UseCount}}"
-      >
-        <div class="cycle-summary-row">
-          <div class="cycle-main">
-            <div class="cycle-title-line">
-              <h3>{{.Title}}</h3>
-              <span class="cycle-status {{if .Active}}is-active{{else}}is-disabled{{end}}">
-                {{if .Active}}使用中{{else}}已停用{{end}}
-              </span>
+  <div class="admin-panels">
+    <section
+      class="admin-tab-panel {{if eq .ActivePanel "operations"}}is-active{{end}}"
+      id="admin-panel-operations"
+      role="tabpanel"
+      aria-labelledby="admin-tab-operations"
+      data-admin-panel="operations"
+    >
+      <div class="operations-layout">
+        <section class="admin-surface publish-surface" aria-labelledby="publish-heading">
+          <header class="surface-heading">
+            <div>
+              <p class="surface-kicker">01 / 新建</p>
+              <h2 id="publish-heading">发布周期组</h2>
             </div>
-            <p class="cycle-kicker">周期组 {{.GroupID}} · {{.Timezone}}</p>
-            <p class="cycle-meta">{{.MemberCount}} 个周期 · 主周期 {{.PhaseCount}} 项 · 同日并行计算</p>
+            <span class="surface-badge">SLOOP</span>
+          </header>
+          <p class="surface-description">
+            每行粘贴一个分享链接。下一步指定主周期并生成访问码。
+          </p>
+          <form method="post" action="/admin/schedule/preview" class="stack-form publish-intake">
+            <input type="hidden" name="_csrf" value="{{.CSRFToken}}">
+            <label class="field-label" for="share-input">分享链接</label>
+            <textarea
+              class="field-input share-input"
+              id="share-input"
+              name="share"
+              rows="7"
+              spellcheck="false"
+              required
+            ></textarea>
+            <button class="primary-button publish-submit" type="submit">
+              检查并设置访问码
+            </button>
+          </form>
+        </section>
+
+        <section class="admin-surface cycles-surface" aria-labelledby="cycles-heading">
+          <header class="surface-heading cycles-heading">
+            <div>
+              <p class="surface-kicker">02 / 已发布</p>
+              <h2 id="cycles-heading">周期目录</h2>
+            </div>
+            <span class="surface-badge">{{.CycleCount}} TOTAL</span>
+          </header>
+
+          {{if .Cycles}}
+          <div class="cycle-toolbar">
+            <div class="cycle-filters" role="group" aria-label="筛选周期">
+              <button class="cycle-filter is-active" type="button" data-cycle-filter="all" aria-pressed="true">
+                全部 <span>{{.CycleCount}}</span>
+              </button>
+              <button class="cycle-filter" type="button" data-cycle-filter="active" aria-pressed="false">
+                使用中 <span>{{.ActiveCount}}</span>
+              </button>
+              <button class="cycle-filter" type="button" data-cycle-filter="disabled" aria-pressed="false">
+                已停用 <span>{{.DisabledCount}}</span>
+              </button>
+            </div>
+            <div class="cycle-view-tools">
+              <label class="visually-hidden" for="cycle-search">搜索周期</label>
+              <input
+                class="field-input cycle-search-input"
+                id="cycle-search"
+                type="search"
+                placeholder="搜索周期"
+                autocomplete="off"
+              >
+              <label class="visually-hidden" for="cycle-sort">周期排序</label>
+              <select class="field-input cycle-sort-select" id="cycle-sort">
+                <option value="newest">最近发布</option>
+                <option value="name">按名称</option>
+                <option value="uses">按使用次数</option>
+              </select>
+            </div>
           </div>
+          <p class="cycle-result-count" aria-live="polite">
+            显示 <span data-cycle-visible-count>{{.CycleCount}}</span> / {{.CycleCount}}
+          </p>
 
-          <dl class="cycle-stats">
-            <div>
-              <dt>访问码</dt>
-              <dd>第 {{.CodeVersion}} 版</dd>
-            </div>
-            <div>
-              <dt>累计使用</dt>
-              <dd>{{.UseCount}} 次</dd>
-            </div>
-            <div>
-              <dt>累计生成</dt>
-              <dd>{{.GenerationCount}} 次</dd>
-            </div>
-            <div>
-              <dt>最近使用</dt>
-              <dd>{{.LastUsed}}</dd>
-            </div>
-          </dl>
-
-          <button
-            class="cycle-manage-trigger"
-            type="button"
-            data-cycle-toggle
-            aria-expanded="false"
-            aria-controls="cycle-control-{{.GroupID}}"
-          >管理</button>
-        </div>
-
-          <div class="cycle-manage-panel" id="cycle-control-{{.GroupID}}" hidden>
-            <div class="cycle-edit-grid">
-              <form method="post" action="/admin/schedule/preview" class="stack-form cycle-timeline-form">
-                <input type="hidden" name="_csrf" value="{{$.CSRFToken}}">
-                <input type="hidden" name="timeline_id" value="{{.GroupID}}">
-                <label class="field-label" for="cycle-update-{{.GroupID}}">周期组更新</label>
-                <textarea
-                  class="field-input share-input"
-                  id="cycle-update-{{.GroupID}}"
-                  name="share"
-                  rows="3"
-                  placeholder="可留空只调整主周期；每行一个追加周期"
-                  spellcheck="false"
-                ></textarea>
-                <button class="secondary-button" type="submit">查看周期组 / 调整主周期</button>
-              </form>
-
-              <form method="post" action="/admin/cycles/{{.GroupID}}/rename" class="stack-form">
-                <input type="hidden" name="_csrf" value="{{$.CSRFToken}}">
-                <label class="field-label" for="cycle-title-{{.GroupID}}">周期组名称</label>
-                <div class="inline-field">
-                  <input
-                    class="field-input"
-                    id="cycle-title-{{.GroupID}}"
-                    name="title"
-                    value="{{.Title}}"
-                    minlength="1"
-                    maxlength="80"
-                    autocomplete="off"
-                    required
-                  >
-                  <button class="secondary-button" type="submit">保存名称</button>
+          <div class="cycle-list">
+            {{range .Cycles}}
+            <article
+              class="cycle-item {{if not .Active}}is-disabled{{end}}"
+              data-cycle-state="{{if .Active}}active{{else}}disabled{{end}}"
+              data-cycle-search="{{.Title}}"
+              data-cycle-order="{{.GroupID}}"
+              data-cycle-uses="{{.UseCount}}"
+            >
+              <div class="cycle-summary-row">
+                <div class="cycle-main">
+                  <div class="cycle-title-line">
+                    <h3>{{.Title}}</h3>
+                    <span class="cycle-status {{if .Active}}is-active{{else}}is-disabled{{end}}">
+                      {{if .Active}}使用中{{else}}已停用{{end}}
+                    </span>
+                  </div>
+                  <p class="cycle-kicker">周期组 {{.GroupID}} · {{.Timezone}}</p>
+                  <p class="cycle-meta">{{.MemberCount}} 个周期 · 主周期 {{.PhaseCount}} 项 · 同日并行计算</p>
                 </div>
-              </form>
 
-              <form method="post" action="/admin/cycles/{{.GroupID}}/access-code" class="stack-form">
-                <input type="hidden" name="_csrf" value="{{$.CSRFToken}}">
-                <label class="field-label" for="cycle-code-{{.GroupID}}">周期组访问码</label>
-                <div class="inline-field">
-                  <input
-                    class="field-input"
-                    id="cycle-code-{{.GroupID}}"
-                    name="access_code"
-                    minlength="4"
-                    maxlength="64"
-                    autocomplete="off"
-                    required
-                  >
-                  <button
-                    class="secondary-button"
-                    type="button"
-                    data-generate-code
-                    data-code-target="cycle-code-{{.GroupID}}"
-                  >生成</button>
-                </div>
-                <button class="secondary-button" type="submit">保存访问码</button>
-              </form>
-            </div>
+                <dl class="cycle-stats">
+                  <div>
+                    <dt>访问码</dt>
+                    <dd>第 {{.CodeVersion}} 版</dd>
+                  </div>
+                  <div>
+                    <dt>累计使用</dt>
+                    <dd>{{.UseCount}} 次</dd>
+                  </div>
+                  <div>
+                    <dt>累计生成</dt>
+                    <dd>{{.GenerationCount}} 次</dd>
+                  </div>
+                  <div>
+                    <dt>最近使用</dt>
+                    <dd>{{.LastUsed}}</dd>
+                  </div>
+                </dl>
 
-            <div class="cycle-state-row">
-              <div>
-                <h4>{{if .Active}}停用周期{{else}}重新启用{{end}}</h4>
-                <p>
-                  {{if .Active}}停用后访问码立即暂停，该周期员工会话退出。{{else}}启用后原访问码恢复使用。{{end}}
-                </p>
+                <button
+                  class="cycle-manage-trigger"
+                  type="button"
+                  data-cycle-toggle
+                  aria-expanded="false"
+                  aria-controls="cycle-control-{{.GroupID}}"
+                >管理</button>
               </div>
-              <div class="cycle-state-actions">
-                <form method="post" action="/admin/cycles/{{.GroupID}}/status">
-                  <input type="hidden" name="_csrf" value="{{$.CSRFToken}}">
-                  <input type="hidden" name="action" value="{{if .Active}}disable{{else}}enable{{end}}">
-                  <button class="{{if .Active}}secondary-button{{else}}primary-button{{end}}" type="submit">
-                    {{if .Active}}停用周期{{else}}重新启用{{end}}
-                  </button>
-                </form>
-                <form
-                  method="post"
-                  action="/admin/cycles/{{.GroupID}}/delete"
-                  data-confirm-delete
-                  data-cycle-title="{{.Title}}"
+
+              <div class="cycle-manage-panel" id="cycle-control-{{.GroupID}}" hidden>
+                <div class="cycle-edit-grid">
+                  <form method="post" action="/admin/schedule/preview" class="stack-form cycle-timeline-form">
+                    <input type="hidden" name="_csrf" value="{{$.CSRFToken}}">
+                    <input type="hidden" name="timeline_id" value="{{.GroupID}}">
+                    <label class="field-label" for="cycle-update-{{.GroupID}}">周期组更新</label>
+                    <textarea
+                      class="field-input share-input"
+                      id="cycle-update-{{.GroupID}}"
+                      name="share"
+                      rows="3"
+                      placeholder="可留空只调整主周期；每行一个追加周期"
+                      spellcheck="false"
+                    ></textarea>
+                    <button class="secondary-button" type="submit">查看周期组 / 调整主周期</button>
+                  </form>
+
+                  <form method="post" action="/admin/cycles/{{.GroupID}}/rename" class="stack-form">
+                    <input type="hidden" name="_csrf" value="{{$.CSRFToken}}">
+                    <label class="field-label" for="cycle-title-{{.GroupID}}">周期组名称</label>
+                    <div class="inline-field">
+                      <input
+                        class="field-input"
+                        id="cycle-title-{{.GroupID}}"
+                        name="title"
+                        value="{{.Title}}"
+                        minlength="1"
+                        maxlength="80"
+                        autocomplete="off"
+                        required
+                      >
+                      <button class="secondary-button" type="submit">保存名称</button>
+                    </div>
+                  </form>
+
+                  <form method="post" action="/admin/cycles/{{.GroupID}}/access-code" class="stack-form">
+                    <input type="hidden" name="_csrf" value="{{$.CSRFToken}}">
+                    <label class="field-label" for="cycle-code-{{.GroupID}}">周期组访问码</label>
+                    <div class="inline-field">
+                      <input
+                        class="field-input"
+                        id="cycle-code-{{.GroupID}}"
+                        name="access_code"
+                        minlength="4"
+                        maxlength="64"
+                        autocomplete="off"
+                        required
+                      >
+                      <button
+                        class="secondary-button"
+                        type="button"
+                        data-generate-code
+                        data-code-target="cycle-code-{{.GroupID}}"
+                      >生成</button>
+                    </div>
+                    <button class="secondary-button" type="submit">保存访问码</button>
+                  </form>
+                </div>
+
+                <div class="cycle-state-row">
+                  <div>
+                    <h4>{{if .Active}}停用周期{{else}}重新启用{{end}}</h4>
+                    <p>
+                      {{if .Active}}停用后访问码立即暂停，该周期员工会话退出。{{else}}启用后原访问码恢复使用。{{end}}
+                    </p>
+                  </div>
+                  <div class="cycle-state-actions">
+                    <form method="post" action="/admin/cycles/{{.GroupID}}/status">
+                      <input type="hidden" name="_csrf" value="{{$.CSRFToken}}">
+                      <input type="hidden" name="action" value="{{if .Active}}disable{{else}}enable{{end}}">
+                      <button class="{{if .Active}}secondary-button{{else}}primary-button{{end}}" type="submit">
+                        {{if .Active}}停用周期{{else}}重新启用{{end}}
+                      </button>
+                    </form>
+                    <form
+                      method="post"
+                      action="/admin/cycles/{{.GroupID}}/delete"
+                      data-confirm-delete
+                      data-cycle-title="{{.Title}}"
+                    >
+                      <input type="hidden" name="_csrf" value="{{$.CSRFToken}}">
+                      <button class="danger-button" type="submit">删除周期</button>
+                    </form>
+                  </div>
+                </div>
+              </div>
+            </article>
+            {{end}}
+          </div>
+          <p class="cycle-filter-empty" data-cycle-empty hidden>没有符合条件的周期。</p>
+          {{else}}
+          <div class="empty-state">
+            <p>还没有已发布周期。</p>
+          </div>
+          {{end}}
+        </section>
+      </div>
+    </section>
+
+    <section
+      class="admin-tab-panel {{if eq .ActivePanel "integration"}}is-active{{end}}"
+      id="admin-panel-integration"
+      role="tabpanel"
+      aria-labelledby="admin-tab-integration"
+      data-admin-panel="integration"
+    >
+      <div class="integration-layout">
+        <section class="admin-surface mcp-surface" aria-labelledby="mcp-heading">
+          <header class="surface-heading">
+            <div>
+              <p class="surface-kicker">AGENT / MCP</p>
+              <h2 id="mcp-heading">Agent 接入</h2>
+            </div>
+            <span class="mcp-status {{if .MCP.Enabled}}is-enabled{{end}}">
+              {{if .MCP.Enabled}}运行中{{else}}已停用{{end}}
+            </span>
+          </header>
+
+          {{if .MCP.TokenOnce}}
+          <div class="mcp-token-once" role="alert">
+            <div>
+              <strong>新 token 只显示这一次</strong>
+              <p>复制后放入 MCP 客户端的 Authorization 请求头。关闭或刷新页面后无法再次查看。</p>
+            </div>
+            <div class="mcp-token-value">
+              <code id="mcp-token-once">{{.MCP.TokenOnce}}</code>
+              <button
+                class="secondary-button"
+                type="button"
+                data-copy-text-target="mcp-token-once"
+              >复制 token</button>
+            </div>
+          </div>
+          {{end}}
+
+          <form method="post" action="/admin/mcp" class="mcp-console" data-mcp-settings>
+            <input type="hidden" name="_csrf" value="{{.CSRFToken}}">
+
+            <div class="mcp-console-head">
+              <div class="mcp-endpoint-copy">
+                <span class="mcp-endpoint-label">ENDPOINT</span>
+                <code>{{.MCP.Endpoint}}</code>
+                <small>按当前权限档位暴露工具目录</small>
+              </div>
+              <label class="setting-switch">
+                <span class="setting-switch-copy">
+                  <strong>启用端点</strong>
+                  <small>{{if .MCP.Enabled}}对已配置 token 开放{{else}}所有 token 已暂停{{end}}</small>
+                </span>
+                <input
+                  class="setting-switch-input"
+                  type="checkbox"
+                  name="enabled"
+                  value="1"
+                  {{if .MCP.Enabled}}checked{{end}}
                 >
-                  <input type="hidden" name="_csrf" value="{{$.CSRFToken}}">
-                  <button class="danger-button" type="submit">删除周期</button>
-                </form>
-              </div>
+                <span class="setting-switch-track" aria-hidden="true"></span>
+              </label>
             </div>
-          </div>
-      </article>
-      {{end}}
-    </div>
-    <p class="cycle-filter-empty" data-cycle-empty hidden>没有符合条件的周期。</p>
-    {{else}}
-    <div class="empty-state">
-      <p>还没有已发布周期。</p>
-    </div>
-    {{end}}
-  </section>
 
-  <section class="admin-section admin-section-wide" aria-labelledby="mcp-heading">
-    <header>
-      <h2 id="mcp-heading">Agent 与 MCP 接入</h2>
-      <p>通过 Bearer token 向受信任的 agent 开放周期读取、周期创建或完整管理能力。服务端按权限档位隐藏并拒绝越权工具。</p>
-    </header>
+            <fieldset class="mcp-tier-fieldset">
+              <legend>
+                <span>权限档位</span>
+                <small>服务端隐藏并拒绝越权工具</small>
+              </legend>
+              <div class="mcp-tier-grid">
+                <label class="mcp-tier-option">
+                  <input type="radio" name="permission_tier" value="basic" {{if eq .MCP.Tier "basic"}}checked{{end}}>
+                  <span class="mcp-tier-card">
+                    <span class="mcp-tier-index">01 / READ</span>
+                    <strong>基础</strong>
+                    <small>读取周期、当月数据和文档。</small>
+                    <span class="mcp-tier-check" aria-hidden="true"></span>
+                  </span>
+                </label>
+                <label class="mcp-tier-option">
+                  <input type="radio" name="permission_tier" value="advanced" {{if eq .MCP.Tier "advanced"}}checked{{end}}>
+                  <span class="mcp-tier-card">
+                    <span class="mcp-tier-index">02 / WRITE</span>
+                    <strong>进阶</strong>
+                    <small>在只读基础上创建周期组。</small>
+                    <span class="mcp-tier-check" aria-hidden="true"></span>
+                  </span>
+                </label>
+                <label class="mcp-tier-option">
+                  <input type="radio" name="permission_tier" value="full" {{if eq .MCP.Tier "full"}}checked{{end}}>
+                  <span class="mcp-tier-card">
+                    <span class="mcp-tier-index">03 / ADMIN</span>
+                    <strong>完全</strong>
+                    <small>执行管理修改与破坏性操作。</small>
+                    <span class="mcp-tier-check" aria-hidden="true"></span>
+                  </span>
+                </label>
+              </div>
+            </fieldset>
 
-    <div class="mcp-config">
-      <div class="mcp-status-line">
-        <div>
-          <span class="mcp-status {{if .MCP.Enabled}}is-enabled{{end}}">
-            {{if .MCP.Enabled}}运行中{{else}}已停用{{end}}
-          </span>
-          <strong>{{.MCP.TierLabel}}权限</strong>
-          <span>端点 <code>{{.MCP.Endpoint}}</code></span>
-        </div>
-        <dl>
-          <div>
-            <dt>Token</dt>
-            <dd>{{if .MCP.TokenConfigured}}已配置{{else}}未生成{{end}}</dd>
+            <div class="mcp-token-band">
+              <div class="mcp-token-copy">
+                <span class="mcp-endpoint-label">ACCESS TOKEN</span>
+                <strong>{{if .MCP.TokenConfigured}}已配置{{else}}未生成{{end}}</strong>
+                <small>
+                  版本 {{.MCP.TokenVersion}}
+                  {{if .MCP.LastUsed}} · 最近 {{.MCP.LastUsed}}{{else}} · 尚未使用{{end}}
+                </small>
+              </div>
+              <button class="secondary-button" type="button" data-token-manager>
+                管理 Token
+              </button>
+            </div>
+
+            <div class="mcp-risk-panel" data-mcp-risk>
+              <div class="mcp-risk-heading">
+                <div>
+                  <strong>完全权限保护</strong>
+                  <p>完全权限可以修改 MCP 配置、访问码和周期状态。启用前先保留一份可恢复的数据备份。</p>
+                </div>
+                <button
+                  class="secondary-button backup-trigger"
+                  type="submit"
+                  formaction="/admin/backup"
+                  formmethod="post"
+                  data-backup-download
+                >下载数据备份</button>
+              </div>
+              <label class="mcp-backup-confirm">
+                <input type="checkbox" name="backup_confirmed" value="1">
+                <span>我已完成数据备份，并理解完全权限的不可逆操作风险。</span>
+              </label>
+            </div>
+
+            <div class="mcp-form-actions">
+              <p>保存后权限立即作用于后续 MCP 请求。</p>
+              <button class="primary-button" type="submit">保存 MCP 设置</button>
+            </div>
+
+            <dialog
+              class="control-dialog"
+              id="mcp-token-dialog"
+              aria-labelledby="mcp-token-dialog-title"
+              aria-describedby="mcp-token-dialog-description"
+            >
+              <div class="control-dialog-surface">
+                <header class="control-dialog-heading">
+                  <p class="surface-kicker">TOKEN MANAGEMENT</p>
+                  <h2 id="mcp-token-dialog-title">管理访问 Token</h2>
+                  <p id="mcp-token-dialog-description">
+                    服务端只保存摘要。新 token 生成后只显示一次，旧 token 立即失效。
+                  </p>
+                </header>
+                <dl class="token-dialog-stats">
+                  <div>
+                    <dt>状态</dt>
+                    <dd>{{if .MCP.TokenConfigured}}已配置{{else}}未生成{{end}}</dd>
+                  </div>
+                  <div>
+                    <dt>版本</dt>
+                    <dd>{{.MCP.TokenVersion}}</dd>
+                  </div>
+                  <div>
+                    <dt>最近使用</dt>
+                    <dd>{{if .MCP.LastUsed}}{{.MCP.LastUsed}}{{else}}尚未使用{{end}}</dd>
+                  </div>
+                </dl>
+                <label class="setting-switch token-rotate-switch">
+                  <span class="setting-switch-copy">
+                    <strong>生成新 token</strong>
+                    <small>旧 token 立即失效；首次启用会自动创建。</small>
+                  </span>
+                  <input
+                    class="setting-switch-input"
+                    type="checkbox"
+                    name="rotate_token"
+                    value="1"
+                  >
+                  <span class="setting-switch-track" aria-hidden="true"></span>
+                </label>
+                <div class="control-dialog-actions">
+                  <button class="quiet-button" type="button" data-dialog-close>取消</button>
+                  <button class="primary-button" type="submit">保存并更新</button>
+                </div>
+              </div>
+            </dialog>
+          </form>
+        </section>
+
+        <section class="admin-surface backup-surface" aria-labelledby="backup-heading">
+          <header class="surface-heading">
+            <div>
+              <p class="surface-kicker">DATA / RECOVERY</p>
+              <h2 id="backup-heading">备份与恢复</h2>
+            </div>
+            <span class="surface-badge">SQLITE</span>
+          </header>
+          <p class="surface-description">
+            下载完整数据库快照，或从已验证的快照恢复周期、访问码与账户配置。
+          </p>
+
+          <div class="backup-actions">
+            <div class="backup-download-block">
+              <div>
+                <strong>当前数据</strong>
+                <p>生成一致性快照，下载期间不会修改现有数据。</p>
+              </div>
+              <form method="post" action="/admin/backup">
+                <input type="hidden" name="_csrf" value="{{.CSRFToken}}">
+                <button class="primary-button" type="submit">下载备份</button>
+              </form>
+            </div>
+
+            <form
+              method="post"
+              action="/admin/restore"
+              enctype="multipart/form-data"
+              class="backup-restore-form"
+              data-restore-form
+            >
+              <input type="hidden" name="_csrf" value="{{.CSRFToken}}">
+              <div>
+                <strong>从备份恢复</strong>
+                <p>仅接受当前版本的应用数据库快照。</p>
+              </div>
+              <label class="backup-file-field" for="backup-file">
+                <span class="field-label">备份文件</span>
+                <input
+                  class="visually-hidden"
+                  id="backup-file"
+                  name="backup_file"
+                  type="file"
+                  accept=".db,application/vnd.sqlite3,application/x-sqlite3"
+                  required
+                  data-backup-file
+                >
+                <span class="backup-file-control">
+                  <span class="backup-file-name" data-backup-file-name>选择 .db 文件</span>
+                  <span class="backup-file-action">浏览</span>
+                </span>
+              </label>
+              <label class="field-label" for="restore-current-password">当前密码</label>
+              <input
+                class="field-input"
+                id="restore-current-password"
+                name="current_password"
+                type="password"
+                autocomplete="current-password"
+                required
+              >
+              <label class="backup-restore-confirm">
+                <input type="checkbox" name="restore_confirmed" value="1" required>
+                <span>用备份替换当前数据，并重新登录。</span>
+              </label>
+              <button class="danger-button" type="submit">恢复数据</button>
+            </form>
           </div>
-          <div>
-            <dt>版本</dt>
-            <dd>{{.MCP.TokenVersion}}</dd>
-          </div>
-          <div>
-            <dt>最近使用</dt>
-            <dd>{{if .MCP.LastUsed}}{{.MCP.LastUsed}}{{else}}尚未使用{{end}}</dd>
-          </div>
-        </dl>
+          <p class="backup-safety-note">
+            每次恢复前会自动保留当前数据库的安全快照；恢复失败不会改动现有数据。
+          </p>
+        </section>
       </div>
+    </section>
 
-      {{if .MCP.TokenOnce}}
-      <div class="mcp-token-once" role="alert">
-        <div>
-          <strong>新 token 只显示这一次</strong>
-          <p>复制后放入 MCP 客户端的 Authorization 请求头。关闭或刷新页面后无法再次查看。</p>
-        </div>
-        <div class="mcp-token-value">
-          <code id="mcp-token-once">{{.MCP.TokenOnce}}</code>
-          <button
-            class="secondary-button"
-            type="button"
-            data-copy-text-target="mcp-token-once"
-          >复制 token</button>
-        </div>
-      </div>
-      {{end}}
-
-      <form method="post" action="/admin/mcp" class="stack-form mcp-form" data-mcp-settings>
-        <input type="hidden" name="_csrf" value="{{.CSRFToken}}">
-
-        <label class="mcp-enable-toggle">
-          <input type="checkbox" name="enabled" value="1" {{if .MCP.Enabled}}checked{{end}}>
-          <span>
-            <strong>启用 MCP 端点</strong>
-            <small>停用后所有 MCP token 立即失效。</small>
-          </span>
-        </label>
-
-        <fieldset class="mcp-tier-fieldset">
-          <legend>权限档位</legend>
-          <label class="mcp-tier-option">
-            <input type="radio" name="permission_tier" value="basic" {{if eq .MCP.Tier "basic"}}checked{{end}}>
-            <span>
-              <strong>基础</strong>
-              <small>只读周期组、当前月考勤和项目文档。</small>
-            </span>
-          </label>
-          <label class="mcp-tier-option">
-            <input type="radio" name="permission_tier" value="advanced" {{if eq .MCP.Tier "advanced"}}checked{{end}}>
-            <span>
-              <strong>进阶</strong>
-              <small>在只读基础上创建周期组、追加不可变周期。</small>
-            </span>
-          </label>
-          <label class="mcp-tier-option">
-            <input type="radio" name="permission_tier" value="full" {{if eq .MCP.Tier "full"}}checked{{end}}>
-            <span>
-              <strong>完全</strong>
-              <small>读取全部管理数据，并可执行重命名、轮换访问码、启停、删除和配置修改。</small>
-            </span>
-          </label>
-        </fieldset>
-
-        <div class="mcp-risk-panel" data-mcp-risk>
+    <section
+      class="admin-tab-panel {{if eq .ActivePanel "security"}}is-active{{end}}"
+      id="admin-panel-security"
+      role="tabpanel"
+      aria-labelledby="admin-tab-security"
+      data-admin-panel="security"
+    >
+      <section class="admin-surface security-surface" aria-labelledby="account-heading">
+        <header class="surface-heading">
           <div>
-            <strong>完全权限风险</strong>
-            <p>获得 token 的 agent 可以修改 MCP 权限、换访问码、停用或删除周期，并让员工会话失效。请只在隔离环境中使用，并先完成可恢复的数据备份。</p>
+            <p class="surface-kicker">ACCOUNT / SECURITY</p>
+            <h2 id="account-heading">管理员账户</h2>
           </div>
-          <pre><code>docker compose stop c2w
-cp -a ./data "./data-backup-$(date +%Y%m%d-%H%M%S)"
-docker compose start c2w</code></pre>
-          <label class="mcp-backup-confirm">
-            <input type="checkbox" name="backup_confirmed" value="1">
-            <span>我已备份 <code>data/</code>，并理解完全权限的不可逆操作风险。</span>
-          </label>
+          <span class="surface-badge">{{.AdminUsername}}</span>
+        </header>
+
+        <div class="account-grid">
+          <form method="post" action="/admin/username" class="stack-form">
+            <div class="form-section-heading">
+              <strong>登录名</strong>
+              <p>更新后使用新用户名登录管理页面。</p>
+            </div>
+            <input type="hidden" name="_csrf" value="{{.CSRFToken}}">
+            <label class="field-label" for="admin-username">新用户名</label>
+            <input
+              class="field-input"
+              id="admin-username"
+              name="username"
+              type="text"
+              autocomplete="username"
+              autocapitalize="none"
+              spellcheck="false"
+              minlength="2"
+              maxlength="64"
+              required
+            >
+            <label class="field-label" for="username-current-password">当前密码</label>
+            <input
+              class="field-input"
+              id="username-current-password"
+              name="current_password"
+              type="password"
+              autocomplete="current-password"
+              required
+            >
+            <button class="secondary-button" type="submit">更新用户名</button>
+          </form>
+
+          <form method="post" action="/admin/password" class="stack-form">
+            <div class="form-section-heading">
+              <strong>登录密码</strong>
+              <p>修改后其他管理员会话将退出。</p>
+            </div>
+            <input type="hidden" name="_csrf" value="{{.CSRFToken}}">
+            <label class="field-label" for="current-password">当前密码</label>
+            <input class="field-input" id="current-password" name="current_password" type="password" autocomplete="current-password" required>
+            <label class="field-label" for="new-password">新密码</label>
+            <input class="field-input" id="new-password" name="new_password" type="password" minlength="6" autocomplete="new-password" required>
+            <label class="field-label" for="confirm-password">再次输入新密码</label>
+            <input class="field-input" id="confirm-password" name="confirm_password" type="password" minlength="6" autocomplete="new-password" required>
+            <button class="secondary-button" type="submit">修改密码</button>
+          </form>
         </div>
-
-        <label class="mcp-rotate-toggle">
-          <input type="checkbox" name="rotate_token" value="1">
-          <span>
-            <strong>生成新 token</strong>
-            <small>旧 token 立即失效。首次启用且尚未生成 token 时会自动创建。</small>
-          </span>
-        </label>
-
-        <div class="mcp-form-actions">
-          <p>先阅读 <code>docs/reference/mcp.md</code> 和 <code>docs/guides/using-mcp.md</code>。</p>
-          <button class="primary-button" type="submit">保存 MCP 设置</button>
-        </div>
-      </form>
-    </div>
-  </section>
-
-  <section class="admin-section admin-section-wide" aria-labelledby="account-heading">
-    <header>
-      <h2 id="account-heading">管理员账户</h2>
-      <p>当前用户名：{{.AdminUsername}}</p>
-    </header>
-
-    <div class="account-grid">
-      <form method="post" action="/admin/username" class="stack-form">
-        <input type="hidden" name="_csrf" value="{{.CSRFToken}}">
-        <label class="field-label" for="admin-username">新用户名</label>
-        <input
-          class="field-input"
-          id="admin-username"
-          name="username"
-          type="text"
-          autocomplete="username"
-          autocapitalize="none"
-          spellcheck="false"
-          minlength="2"
-          maxlength="64"
-          required
-        >
-        <label class="field-label" for="username-current-password">当前密码</label>
-        <input
-          class="field-input"
-          id="username-current-password"
-          name="current_password"
-          type="password"
-          autocomplete="current-password"
-          required
-        >
-        <button class="secondary-button" type="submit">更新用户名</button>
-      </form>
-
-      <form method="post" action="/admin/password" class="stack-form">
-        <input type="hidden" name="_csrf" value="{{.CSRFToken}}">
-        <label class="field-label" for="current-password">当前密码</label>
-        <input class="field-input" id="current-password" name="current_password" type="password" autocomplete="current-password" required>
-        <label class="field-label" for="new-password">新密码</label>
-        <input class="field-input" id="new-password" name="new_password" type="password" minlength="6" autocomplete="new-password" required>
-        <label class="field-label" for="confirm-password">再次输入新密码</label>
-        <input class="field-input" id="confirm-password" name="confirm_password" type="password" minlength="6" autocomplete="new-password" required>
-        <button class="secondary-button" type="submit">修改密码</button>
-      </form>
-    </div>
-  </section>
+      </section>
+    </section>
+  </div>
 </section>
 {{end}}

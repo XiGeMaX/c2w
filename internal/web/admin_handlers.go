@@ -22,6 +22,7 @@ const (
 type adminPageData struct {
 	pageData
 	AdminUsername    string
+	ActivePanel      string
 	Cycles           []adminCycleView
 	CycleCount       int
 	ActiveCount      int
@@ -103,7 +104,14 @@ type schedulePreviewEntry struct {
 }
 
 func (s *Server) handleAdminPage(w http.ResponseWriter, r *http.Request) {
-	s.renderAdminPage(w, r, noticeText(r.URL.Query().Get("notice")), "")
+	noticeCode := r.URL.Query().Get("notice")
+	s.renderAdminPage(
+		w,
+		r,
+		noticeText(noticeCode),
+		"",
+		adminPanelForNotice(noticeCode, r.URL.Query().Get("panel")),
+	)
 }
 
 func (s *Server) renderAdminPage(
@@ -111,6 +119,7 @@ func (s *Server) renderAdminPage(
 	r *http.Request,
 	notice string,
 	tokenOnce string,
+	activePanel string,
 ) {
 	session, _ := currentSession(r.Context())
 	account, err := s.store.AdminAccount(r.Context())
@@ -140,6 +149,7 @@ func (s *Server) renderAdminPage(
 			IsAdmin:   true,
 		},
 		AdminUsername: account.Username,
+		ActivePanel:   activePanel,
 		Cycles:        make([]adminCycleView, 0, len(cycles)),
 		CycleCount:    len(cycles),
 	}
@@ -278,7 +288,7 @@ func (s *Server) handleMCPSettings(w http.ResponseWriter, r *http.Request) {
 		s.logger.WarnContext(r.Context(), "recording MCP settings audit failed", "error", err)
 	}
 
-	s.renderAdminPage(w, r, notice, tokenOnce)
+	s.renderAdminPage(w, r, notice, tokenOnce, "integration")
 }
 
 func (s *Server) handleAdminUsername(w http.ResponseWriter, r *http.Request) {
@@ -327,7 +337,7 @@ func (s *Server) handleAdminUsername(w http.ResponseWriter, r *http.Request) {
 		s.logger.WarnContext(r.Context(), "recording username audit failed", "error", err)
 	}
 
-	http.Redirect(w, r, "/admin?notice=username_updated", http.StatusSeeOther)
+	http.Redirect(w, r, "/admin?notice=username_updated&panel=security", http.StatusSeeOther)
 }
 
 func (s *Server) handleAdminPassword(w http.ResponseWriter, r *http.Request) {
@@ -384,7 +394,7 @@ func (s *Server) handleAdminPassword(w http.ResponseWriter, r *http.Request) {
 		s.logger.WarnContext(r.Context(), "recording password audit failed", "error", err)
 	}
 
-	http.Redirect(w, r, "/admin?notice=password_updated", http.StatusSeeOther)
+	http.Redirect(w, r, "/admin?notice=password_updated&panel=security", http.StatusSeeOther)
 }
 
 func (s *Server) handleCycleAccessCode(w http.ResponseWriter, r *http.Request) {
@@ -1098,6 +1108,20 @@ func mcpTierLabel(tier domain.MCPPermissionTier) string {
 		return "完全"
 	default:
 		return "基础"
+	}
+}
+
+func adminPanelForNotice(noticeCode, requestedPanel string) string {
+	switch requestedPanel {
+	case "operations", "integration", "security":
+		return requestedPanel
+	}
+
+	switch noticeCode {
+	case "username_updated", "password_updated":
+		return "security"
+	default:
+		return "operations"
 	}
 }
 

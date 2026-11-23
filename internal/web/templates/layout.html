@@ -101,6 +101,25 @@
     </div>
   </dialog>
   {{end}}
+  <dialog
+    class="control-dialog app-confirm-dialog"
+    id="app-confirm-dialog"
+    data-tone="default"
+    aria-labelledby="app-confirm-title"
+    aria-describedby="app-confirm-description"
+  >
+    <div class="control-dialog-surface">
+      <header class="control-dialog-heading">
+        <p class="surface-kicker" data-confirm-kicker>CONFIRM ACTION</p>
+        <h2 id="app-confirm-title" data-confirm-title>确认操作</h2>
+        <p id="app-confirm-description" data-confirm-description></p>
+      </header>
+      <div class="control-dialog-actions">
+        <button class="quiet-button" type="button" data-confirm-cancel>取消</button>
+        <button class="primary-button" type="button" data-confirm-accept>确认</button>
+      </div>
+    </div>
+  </dialog>
   <main id="main">
     {{template "content" .}}
   </main>

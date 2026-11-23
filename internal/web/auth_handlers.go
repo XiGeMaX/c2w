@@ -282,6 +282,8 @@ func noticeText(code string) string {
 		return "管理员密码已更新"
 	case "username_updated":
 		return "管理员用户名已更新"
+	case "data_restored":
+		return "数据已恢复，请使用备份中的管理员凭据重新登录"
 	case "schedule_published":
 		return "新周期已发布"
 	case "timeline_segment_deleted":

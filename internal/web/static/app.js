@@ -86,6 +86,96 @@
     }
   }
 
+  const appConfirmDialog = document.getElementById("app-confirm-dialog");
+  const appConfirmKicker = appConfirmDialog?.querySelector("[data-confirm-kicker]");
+  const appConfirmTitle = appConfirmDialog?.querySelector("[data-confirm-title]");
+  const appConfirmDescription = appConfirmDialog?.querySelector(
+    "[data-confirm-description]",
+  );
+  const appConfirmCancel = appConfirmDialog?.querySelector("[data-confirm-cancel]");
+  const appConfirmAccept = appConfirmDialog?.querySelector("[data-confirm-accept]");
+  let appConfirmResolve = null;
+
+  appConfirmCancel?.addEventListener("click", () => {
+    appConfirmDialog?.close("cancel");
+  });
+  appConfirmAccept?.addEventListener("click", () => {
+    appConfirmDialog?.close("confirm");
+  });
+  appConfirmDialog?.addEventListener("click", (event) => {
+    if (event.target === appConfirmDialog) {
+      appConfirmDialog.close("cancel");
+    }
+  });
+  appConfirmDialog?.addEventListener("close", () => {
+    const resolve = appConfirmResolve;
+    appConfirmResolve = null;
+    resolve?.(appConfirmDialog.returnValue === "confirm");
+  });
+
+  function showAppConfirm({
+    title = "确认操作",
+    description = "",
+    kicker = "CONFIRM ACTION",
+    confirmLabel = "确认",
+    cancelLabel = "取消",
+    tone = "default",
+    focus = "cancel",
+  } = {}) {
+    if (
+      !appConfirmDialog ||
+      !appConfirmKicker ||
+      !appConfirmTitle ||
+      !appConfirmDescription ||
+      !appConfirmAccept ||
+      !appConfirmCancel ||
+      typeof appConfirmDialog.showModal !== "function" ||
+      appConfirmDialog.open
+    ) {
+      return Promise.resolve(false);
+    }
+
+    appConfirmDialog.dataset.tone = tone;
+    appConfirmDialog.returnValue = "";
+    appConfirmKicker.textContent = kicker;
+    appConfirmTitle.textContent = title;
+    appConfirmDescription.textContent = description;
+    appConfirmCancel.textContent = cancelLabel;
+    appConfirmAccept.textContent = confirmLabel;
+    appConfirmAccept.classList.toggle("danger-button", tone === "danger");
+    appConfirmAccept.classList.toggle("primary-button", tone !== "danger");
+
+    return new Promise((resolve) => {
+      appConfirmResolve = resolve;
+      appConfirmDialog.showModal();
+      const focusTarget = focus === "confirm" ? appConfirmAccept : appConfirmCancel;
+      focusTarget.focus({ preventScroll: true });
+    });
+  }
+
+  function confirmFormSubmission(event, options) {
+    const form = event.currentTarget;
+    if (!(form instanceof HTMLFormElement)) return;
+    if (form.dataset.confirmBypass === "true") {
+      delete form.dataset.confirmBypass;
+      return;
+    }
+
+    event.preventDefault();
+    const submitter =
+      event.submitter instanceof HTMLElement ? event.submitter : null;
+    showAppConfirm(options).then((confirmed) => {
+      if (!confirmed || !form.isConnected) return;
+      form.dataset.confirmBypass = "true";
+      try {
+        if (submitter) form.requestSubmit(submitter);
+        else form.requestSubmit();
+      } finally {
+        delete form.dataset.confirmBypass;
+      }
+    });
+  }
+
   async function writeClipboard(text) {
     if (navigator.clipboard?.writeText) {
       await navigator.clipboard.writeText(text);
@@ -1930,11 +2020,115 @@
   }
 
   function initAdmin() {
+    const adminStage = document.querySelector("[data-admin-stage]");
+    const adminTabs = Array.from(document.querySelectorAll("[data-admin-tab]"));
+    const adminPanels = Array.from(document.querySelectorAll("[data-admin-panel]"));
+    if (adminStage && adminTabs.length && adminPanels.length) {
+      const panelNames = new Set(
+        adminTabs.map((tab) => tab.dataset.adminTab),
+      );
+      let currentPanel = "";
+
+      function activateAdminPanel(name, { updateLocation = true } = {}) {
+        if (!panelNames.has(name)) return;
+        const changed = currentPanel !== "" && currentPanel !== name;
+        currentPanel = name;
+        adminStage.dataset.activePanel = name;
+
+        adminTabs.forEach((tab) => {
+          const selected = tab.dataset.adminTab === name;
+          tab.classList.toggle("is-active", selected);
+          tab.setAttribute("aria-selected", String(selected));
+          tab.tabIndex = selected ? 0 : -1;
+        });
+        adminPanels.forEach((panel) => {
+          const selected = panel.dataset.adminPanel === name;
+          panel.hidden = !selected;
+          panel.classList.toggle("is-active", selected);
+          if (selected && changed) {
+            animateIn(panel, { distance: 10, blur: 4, duration: 360 });
+          }
+        });
+
+        if (changed) {
+          const selectedPanel = adminPanels.find(
+            (panel) => panel.dataset.adminPanel === name,
+          );
+          window.requestAnimationFrame(() => {
+            const tabBar = document.querySelector(".admin-tabs");
+            if (!selectedPanel || !tabBar) return;
+            const tabBarBottom = tabBar.getBoundingClientRect().bottom;
+            const panelTop = selectedPanel.getBoundingClientRect().top;
+            const revealOffset = 14;
+            if (panelTop >= tabBarBottom + revealOffset) return;
+            window.scrollBy({
+              top: panelTop - tabBarBottom - revealOffset,
+              behavior: reduceMotion ? "auto" : "smooth",
+            });
+          });
+        }
+
+        if (updateLocation) {
+          const url = new URL(window.location.href);
+          url.searchParams.set("panel", name);
+          url.hash = `admin-panel-${name}`;
+          window.history.replaceState(null, "", url);
+        }
+      }
+
+      adminTabs.forEach((tab, index) => {
+        tab.addEventListener("click", (event) => {
+          event.preventDefault();
+          activateAdminPanel(tab.dataset.adminTab);
+          tab.focus({ preventScroll: true });
+        });
+        tab.addEventListener("keydown", (event) => {
+          let nextIndex = index;
+          if (event.key === "ArrowRight") nextIndex = (index + 1) % adminTabs.length;
+          else if (event.key === "ArrowLeft") {
+            nextIndex = (index - 1 + adminTabs.length) % adminTabs.length;
+          } else if (event.key === "Home") nextIndex = 0;
+          else if (event.key === "End") nextIndex = adminTabs.length - 1;
+          else return;
+
+          event.preventDefault();
+          const nextTab = adminTabs[nextIndex];
+          activateAdminPanel(nextTab.dataset.adminTab);
+          nextTab.focus();
+        });
+      });
+
+      const requestedPanel = adminStage.dataset.activePanel || "operations";
+      activateAdminPanel(
+        panelNames.has(requestedPanel) ? requestedPanel : "operations",
+        { updateLocation: false },
+      );
+    }
+
     initTimelineCalendars();
     const generateButtons = document.querySelectorAll("[data-generate-code]");
     const focusPostLink = document.querySelector("[data-focus-post]");
     const mcpForm = document.querySelector("[data-mcp-settings]");
     const mcpRisk = mcpForm?.querySelector("[data-mcp-risk]");
+    const tokenManager = mcpForm?.querySelector("[data-token-manager]");
+    const tokenDialog = mcpForm?.querySelector("#mcp-token-dialog");
+
+    if (tokenManager && tokenDialog && typeof tokenDialog.showModal === "function") {
+      tokenManager.addEventListener("click", () => {
+        tokenDialog.showModal();
+        tokenDialog
+          .querySelector("[data-dialog-close]")
+          ?.focus({ preventScroll: true });
+      });
+      tokenDialog.querySelectorAll("[data-dialog-close]").forEach((button) => {
+        button.addEventListener("click", () => tokenDialog.close("cancel"));
+      });
+      tokenDialog.addEventListener("click", (event) => {
+        if (event.target === tokenDialog) {
+          tokenDialog.close("cancel");
+        }
+      });
+    }
 
     document.querySelectorAll("[data-copy-text-target]").forEach((button) => {
       button.addEventListener("click", async () => {
@@ -1972,17 +2166,40 @@
         .querySelectorAll('input[name="permission_tier"]')
         .forEach((input) => input.addEventListener("change", syncMCPRisk));
       mcpForm.addEventListener("submit", (event) => {
+        if (event.submitter?.matches("[data-backup-download]")) return;
         if (!fullTier?.checked) return;
-        if (
-          !window.confirm(
-            "完全权限允许 agent 修改全部管理配置，并可停用或删除周期。确认已经完成数据备份并继续？",
-          )
-        ) {
-          event.preventDefault();
-        }
+        confirmFormSubmission(event, {
+          title: "启用完全权限？",
+          description:
+            "完全权限允许 Agent 修改全部管理配置，并可停用或删除周期。请确认已经完成数据备份。",
+          kicker: "MCP / PERMISSION",
+          confirmLabel: "确认并保存",
+          tone: "warning",
+          focus: "confirm",
+        });
       });
       syncMCPRisk();
     }
+
+    const restoreForm = document.querySelector("[data-restore-form]");
+    const backupFile = restoreForm?.querySelector("[data-backup-file]");
+    const backupFileName = restoreForm?.querySelector("[data-backup-file-name]");
+    backupFile?.addEventListener("change", () => {
+      const file = backupFile.files?.[0];
+      if (backupFileName) {
+        backupFileName.textContent = file?.name || "选择 .db 文件";
+      }
+    });
+    restoreForm?.addEventListener("submit", (event) => {
+      confirmFormSubmission(event, {
+        title: "恢复数据库？",
+        description:
+          "恢复会用备份替换当前全部数据，并退出当前管理员登录。系统会先自动保留当前数据的安全快照。",
+        kicker: "DATA / RECOVERY",
+        confirmLabel: "恢复数据",
+        tone: "danger",
+      });
+    });
 
     focusPostLink?.addEventListener("click", (event) => {
       const input = document.getElementById(`post-${focusPostLink.dataset.focusPost}`);
@@ -2346,24 +2563,33 @@
     document.querySelectorAll("[data-confirm-delete]").forEach((form) => {
       form.addEventListener("submit", (event) => {
         const title = form.dataset.cycleTitle || "此周期";
-        if (!window.confirm(`删除“${title}”后无法恢复，确定继续？`)) {
-          event.preventDefault();
-        }
+        confirmFormSubmission(event, {
+          title: "删除周期？",
+          description: `删除“${title}”后无法恢复，相关访问码和周期数据会一并移除。`,
+          kicker: "CYCLE / DELETE",
+          confirmLabel: "删除周期",
+          tone: "danger",
+        });
       });
     });
 
     document.querySelectorAll("[data-confirm-segment-delete]").forEach((button) => {
-      button.addEventListener("click", (event) => {
+      button.addEventListener("click", async (event) => {
+        event.preventDefault();
+        const form = button.form;
+        if (!form) return;
         const title = button.dataset.segmentTitle || "此周期";
         const start = button.dataset.segmentStart || "";
         const end = button.dataset.segmentEnd || "";
-        if (
-          !window.confirm(
-            `删除“${title}”（${start} 至 ${end}）后无法恢复，这些日期将由前一周期接管。确定继续？`,
-          )
-        ) {
-          event.preventDefault();
-        }
+        const confirmed = await showAppConfirm({
+          title: "删除此周期？",
+          description: `“${title}”（${start} 至 ${end}）删除后无法恢复，这些日期将由前一周期接管。`,
+          kicker: "CYCLE / DELETE",
+          confirmLabel: "删除此周期",
+          tone: "danger",
+        });
+        if (!confirmed || !button.isConnected || button.form !== form) return;
+        form.requestSubmit(button);
       });
     });
   }
