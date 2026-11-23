@@ -15,6 +15,7 @@ import (
 
 	"github.com/zhenbo/duty-attendance/internal/config"
 	"github.com/zhenbo/duty-attendance/internal/domain"
+	"github.com/zhenbo/duty-attendance/internal/mcpserver"
 	"github.com/zhenbo/duty-attendance/internal/store"
 )
 
@@ -37,6 +38,7 @@ type Server struct {
 	templates map[string]*template.Template
 	assets    staticAssets
 	limiter   *attemptLimiter
+	mcpHTTP   http.Handler
 	now       func() time.Time
 }
 
@@ -55,6 +57,10 @@ func New(
 	if err != nil {
 		return nil, err
 	}
+	mcpService, err := mcpserver.New(persistence, logger)
+	if err != nil {
+		return nil, fmt.Errorf("loading MCP service: %w", err)
+	}
 
 	return &Server{
 		store:     persistence,
@@ -63,6 +69,7 @@ func New(
 		templates: templates,
 		assets:    assets,
 		limiter:   newAttemptLimiter(),
+		mcpHTTP:   newMCPHTTPHandler(mcpService),
 		now:       time.Now,
 	}, nil
 }
@@ -70,9 +77,13 @@ func New(
 // Handler returns the application's composed HTTP handler.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
+	mcpHandler := s.authenticateMCP(s.mcpHTTP)
 
 	mux.HandleFunc("GET /static/", s.assets.serve)
 	mux.HandleFunc("GET /healthz", s.handleHealth)
+	mux.Handle("POST /mcp", mcpHandler)
+	mux.Handle("GET /mcp", mcpHandler)
+	mux.Handle("DELETE /mcp", mcpHandler)
 	mux.HandleFunc("GET /", s.handleRoot)
 	mux.HandleFunc("GET /access", s.handleAccessPage)
 	mux.HandleFunc("POST /access", s.handleAccessLogin)
@@ -86,6 +97,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /admin", s.requireAdmin(s.handleAdminPage))
 	mux.HandleFunc("POST /admin/username", s.requireAdmin(s.handleAdminUsername))
 	mux.HandleFunc("POST /admin/password", s.requireAdmin(s.handleAdminPassword))
+	mux.HandleFunc("POST /admin/mcp", s.requireAdmin(s.handleMCPSettings))
 	mux.HandleFunc(
 		"POST /admin/cycles/{id}/access-code",
 		s.requireAdmin(s.handleCycleAccessCode),

@@ -1933,6 +1933,56 @@
     initTimelineCalendars();
     const generateButtons = document.querySelectorAll("[data-generate-code]");
     const focusPostLink = document.querySelector("[data-focus-post]");
+    const mcpForm = document.querySelector("[data-mcp-settings]");
+    const mcpRisk = mcpForm?.querySelector("[data-mcp-risk]");
+
+    document.querySelectorAll("[data-copy-text-target]").forEach((button) => {
+      button.addEventListener("click", async () => {
+        const target = document.getElementById(button.dataset.copyTextTarget);
+        if (!target) return;
+        try {
+          await writeClipboard(target.textContent.trim());
+          announce("MCP token 已复制");
+          pulse(button);
+        } catch {
+          announce("无法自动复制，请手动选择 token");
+          window.getSelection()?.selectAllChildren(target);
+        }
+      });
+    });
+
+    if (mcpForm && mcpRisk) {
+      const fullTier = mcpForm.querySelector(
+        'input[name="permission_tier"][value="full"]',
+      );
+      const backupConfirm = mcpForm.querySelector(
+        'input[name="backup_confirmed"]',
+      );
+
+      function syncMCPRisk() {
+        const isFull = Boolean(fullTier?.checked);
+        mcpRisk.classList.toggle("is-active", isFull);
+        if (backupConfirm) {
+          backupConfirm.disabled = !isFull;
+          if (!isFull) backupConfirm.checked = false;
+        }
+      }
+
+      mcpForm
+        .querySelectorAll('input[name="permission_tier"]')
+        .forEach((input) => input.addEventListener("change", syncMCPRisk));
+      mcpForm.addEventListener("submit", (event) => {
+        if (!fullTier?.checked) return;
+        if (
+          !window.confirm(
+            "完全权限允许 agent 修改全部管理配置，并可停用或删除周期。确认已经完成数据备份并继续？",
+          )
+        ) {
+          event.preventDefault();
+        }
+      });
+      syncMCPRisk();
+    }
 
     focusPostLink?.addEventListener("click", (event) => {
       const input = document.getElementById(`post-${focusPostLink.dataset.focusPost}`);

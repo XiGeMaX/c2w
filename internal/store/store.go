@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	schemaVersion = 6
+	schemaVersion = 7
 	driverName    = "sqlite"
 )
 
@@ -33,6 +33,10 @@ var (
 	ErrLastTimelineSegment = errors.New("store: schedule group must retain one cycle")
 	// ErrTimelineOwnerSegment is retained for older callers.
 	ErrTimelineOwnerSegment = ErrLastTimelineSegment
+	// ErrIdempotencyConflict means a key was reused with different arguments.
+	ErrIdempotencyConflict = errors.New("store: idempotency key reused with different request")
+	// ErrIdempotencyPending means an identical request is still in progress.
+	ErrIdempotencyPending = errors.New("store: idempotency request is still pending")
 )
 
 //go:embed migrations/*.sql
@@ -423,6 +427,7 @@ func (s *Store) initialize(ctx context.Context) error {
 		"migrations/004_duplicate_posts.sql",
 		"migrations/005_timelines.sql",
 		"migrations/006_parallel_groups.sql",
+		"migrations/007_mcp.sql",
 	}
 	for targetVersion := version + 1; targetVersion <= schemaVersion; targetVersion++ {
 		sqlBytes, err := fs.ReadFile(migrationFS, migrations[targetVersion-1])

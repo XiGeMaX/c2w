@@ -1960,6 +1960,287 @@ a:focus-visible {
   gap: 52px;
 }
 
+.mcp-config {
+  display: grid;
+  gap: 18px;
+}
+
+.mcp-status-line {
+  display: flex;
+  gap: 24px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 0 20px;
+  border-bottom: 1px solid var(--line);
+}
+
+.mcp-status-line > div {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+
+.mcp-status-line strong {
+  color: var(--ink);
+}
+
+.mcp-status {
+  display: inline-flex;
+  min-height: 26px;
+  align-items: center;
+  padding: 2px 9px;
+  color: var(--muted);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 680;
+}
+
+.mcp-status.is-enabled {
+  color: var(--green-strong);
+  background: var(--green-soft);
+  border-color: color-mix(in srgb, var(--green) 16%, var(--line));
+}
+
+.mcp-status-line dl {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 26px;
+  margin: 0;
+}
+
+.mcp-status-line dt {
+  margin-bottom: 4px;
+  color: var(--quiet);
+  font-size: 0.68rem;
+  font-weight: 640;
+}
+
+.mcp-status-line dd {
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 650;
+}
+
+.mcp-token-once {
+  display: grid;
+  gap: 14px;
+  padding: 18px;
+  color: color-mix(in srgb, var(--ink) 82%, var(--green-strong));
+  background: color-mix(in srgb, var(--green-soft) 64%, var(--surface-raised));
+  border: 1px solid color-mix(in srgb, var(--green) 20%, var(--line));
+  border-radius: 8px;
+}
+
+.mcp-token-once strong {
+  font-size: 0.95rem;
+}
+
+.mcp-token-once p {
+  max-width: 76ch;
+  margin: 5px 0 0;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.mcp-token-value {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+}
+
+.mcp-token-value code {
+  min-width: 0;
+  padding: 11px 12px;
+  overflow-wrap: anywhere;
+  background: var(--surface-raised);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  font-family: "SFMono-Regular", Consolas, monospace;
+  font-size: 0.76rem;
+  user-select: all;
+}
+
+.mcp-form {
+  max-width: 980px;
+  padding: 22px;
+  background: var(--surface-raised);
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  box-shadow: var(--shadow-soft);
+}
+
+.mcp-enable-toggle,
+.mcp-rotate-toggle {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 16px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.mcp-enable-toggle input,
+.mcp-rotate-toggle input,
+.mcp-backup-confirm input {
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+  accent-color: var(--green);
+}
+
+.mcp-enable-toggle span,
+.mcp-rotate-toggle span,
+.mcp-backup-confirm span {
+  display: grid;
+  gap: 3px;
+}
+
+.mcp-enable-toggle strong,
+.mcp-rotate-toggle strong {
+  font-size: 0.9rem;
+}
+
+.mcp-enable-toggle small,
+.mcp-rotate-toggle small {
+  color: var(--muted);
+  font-size: 0.76rem;
+}
+
+.mcp-tier-fieldset {
+  display: grid;
+  gap: 0;
+  margin: 0;
+  padding: 18px 0 0;
+  border: 0;
+}
+
+.mcp-tier-fieldset legend {
+  margin-bottom: 3px;
+  color: var(--muted);
+  font-size: 0.76rem;
+  font-weight: 650;
+}
+
+.mcp-tier-option {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+  padding: 14px 12px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  transition:
+    background-color 160ms ease,
+    border-color 160ms ease;
+}
+
+.mcp-tier-option + .mcp-tier-option {
+  margin-top: 4px;
+}
+
+.mcp-tier-option:has(input:checked) {
+  background: color-mix(in srgb, var(--green-soft) 46%, var(--surface-raised));
+  border-color: color-mix(in srgb, var(--green) 22%, var(--line));
+}
+
+.mcp-tier-option input {
+  margin-top: 3px;
+  accent-color: var(--green);
+}
+
+.mcp-tier-option span {
+  display: grid;
+  gap: 3px;
+}
+
+.mcp-tier-option strong {
+  font-size: 0.86rem;
+}
+
+.mcp-tier-option small {
+  color: var(--muted);
+  font-size: 0.76rem;
+  line-height: 1.55;
+}
+
+.mcp-risk-panel {
+  display: grid;
+  gap: 12px;
+  margin-top: 16px;
+  padding: 18px;
+  background: color-mix(in srgb, #fbf6e8 72%, var(--surface-raised));
+  border: 1px solid #e7d8ad;
+  border-radius: 8px;
+  transition:
+    border-color 180ms ease,
+    box-shadow 180ms ease;
+}
+
+.mcp-risk-panel.is-active {
+  border-color: #c99224;
+  box-shadow: 0 0 0 3px rgb(201 146 36 / 10%);
+}
+
+.mcp-risk-panel > div > strong {
+  color: #6e4c08;
+  font-size: 0.9rem;
+}
+
+.mcp-risk-panel p {
+  max-width: 78ch;
+  margin: 5px 0 0;
+  color: #705a2d;
+  font-size: 0.78rem;
+  line-height: 1.65;
+}
+
+.mcp-risk-panel pre {
+  margin: 0;
+  padding: 12px;
+  overflow-x: auto;
+  color: #49350d;
+  background: rgb(255 255 255 / 58%);
+  border: 1px solid rgb(110 76 8 / 12%);
+  border-radius: 7px;
+  font-size: 0.72rem;
+  line-height: 1.65;
+}
+
+.mcp-backup-confirm {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  color: #5f4a20;
+  font-size: 0.8rem;
+  line-height: 1.55;
+}
+
+.mcp-backup-confirm input:disabled + span {
+  opacity: 0.5;
+}
+
+.mcp-form-actions {
+  display: flex;
+  gap: 20px;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+
+.mcp-form-actions p {
+  max-width: 64ch;
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
 .account-grid .stack-form {
   padding: 22px;
   background: var(--surface-raised);
@@ -2627,6 +2908,40 @@ a:focus-visible {
   .cycle-edit-grid {
     grid-template-columns: minmax(0, 1fr);
     gap: 28px;
+  }
+
+  .mcp-status-line {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .mcp-status-line dl {
+    display: grid;
+    width: 100%;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px 20px;
+  }
+
+  .mcp-form {
+    padding: 17px;
+    border-radius: 16px;
+  }
+
+  .mcp-token-value {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .mcp-token-value button {
+    width: 100%;
+  }
+
+  .mcp-form-actions {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .mcp-form-actions .primary-button {
+    width: 100%;
   }
 
   .timeline-settings,

@@ -20,7 +20,7 @@
 - 文档类型：项目入口
 - 适用对象：部署人员、管理员、维护者
 - 状态：有效
-- 最后更新：2026-10-25
+- 最后更新：2026-11-23
 
 值班考勤是一个内部使用的 Go Web 应用。管理员可以把多个独立周期发布为一个周期组，每组绑定一条访问码；员工输入访问码后，只在一个周期选择上班日期和岗位，同一自然日偏移会映射到组内全部周期，并生成当前月考勤。
 
@@ -37,6 +37,7 @@
 - 登录、管理、周期发布和员工页面均适配触控、安全区和窄屏，不依赖桌面悬浮状态。
 - CSS、JavaScript 和图标在服务启动时预压缩，并使用内容哈希实现长期缓存；动态页面始终禁止缓存。
 - 支持在服务器本机用独立命令生成随机密码并重置管理员密码，同时使全部管理员会话失效。
+- 支持 Streamable HTTP MCP 接入，按基础、进阶、完全三档权限向 agent 开放只读数据、周期创建或完整管理能力；完全权限要求显式备份确认。
 - 使用 SQLite 持久化数据，启动时自动执行内嵌迁移。
 
 ## 快速部署
@@ -72,6 +73,7 @@ docker compose ps
 
 - 管理员入口：`/admin/login`
 - 员工入口：`/access`
+- MCP 端点：`/mcp`（默认停用）
 - 健康检查：`/healthz`
 
 验证服务状态：
@@ -263,6 +265,7 @@ make test-race
 | `internal/adminreset` | 运行中安全重置管理员密码的共享逻辑 |
 | `internal/config` | 环境变量读取与校验 |
 | `internal/web` | 路由、认证、页面模板和静态资源 |
+| `internal/mcpserver` | MCP 工具、文档资源和三档权限服务 |
 | `internal/schedule` | Sloop 载荷解析、并行周期校验、冲突合并和月度班表计算 |
 | `internal/export` | Excel 考勤工作簿生成 |
 | `internal/store` | SQLite 访问层和内嵌迁移 |
@@ -271,5 +274,9 @@ make test-race
 ## 文档
 
 - [文档索引](docs/README.md)
+- [首次使用教程](docs/guides/getting-started.md)
+- [接入 MCP 使用指南](docs/guides/using-mcp.md)
+- [值班考勤 MCP 参考](docs/reference/mcp.md)
+- [使用 agent 创建和追加周期](docs/guides/agent-cycle-creation.md)
 - [并行周期组架构](docs/architecture/parallel-schedule-groups.md)
 - [文档规范](docs/documentation-guidelines.md)

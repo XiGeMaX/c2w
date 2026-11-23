@@ -28,6 +28,18 @@ type adminPageData struct {
 	DisabledCount    int
 	TotalUses        int64
 	TotalGenerations int64
+	MCP              adminMCPView
+}
+
+type adminMCPView struct {
+	Enabled         bool
+	Tier            string
+	TierLabel       string
+	TokenConfigured bool
+	TokenVersion    int64
+	LastUsed        string
+	Endpoint        string
+	TokenOnce       string
 }
 
 type adminCycleView struct {
@@ -91,6 +103,15 @@ type schedulePreviewEntry struct {
 }
 
 func (s *Server) handleAdminPage(w http.ResponseWriter, r *http.Request) {
+	s.renderAdminPage(w, r, noticeText(r.URL.Query().Get("notice")), "")
+}
+
+func (s *Server) renderAdminPage(
+	w http.ResponseWriter,
+	r *http.Request,
+	notice string,
+	tokenOnce string,
+) {
 	session, _ := currentSession(r.Context())
 	account, err := s.store.AdminAccount(r.Context())
 	if err != nil {
@@ -102,6 +123,11 @@ func (s *Server) handleAdminPage(w http.ResponseWriter, r *http.Request) {
 		internalError(s.logger, w, r, err)
 		return
 	}
+	mcpSettings, err := s.store.MCPSettings(r.Context())
+	if err != nil {
+		internalError(s.logger, w, r, err)
+		return
+	}
 
 	data := adminPageData{
 		pageData: pageData{
@@ -109,7 +135,7 @@ func (s *Server) handleAdminPage(w http.ResponseWriter, r *http.Request) {
 			Page:      "admin",
 			BodyClass: "page-admin",
 			CSRFToken: session.CSRFToken,
-			Notice:    noticeText(r.URL.Query().Get("notice")),
+			Notice:    notice,
 			LoggedIn:  true,
 			IsAdmin:   true,
 		},
@@ -148,7 +174,111 @@ func (s *Server) handleAdminPage(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
+	data.MCP = adminMCPView{
+		Enabled:         mcpSettings.Enabled,
+		Tier:            string(mcpSettings.Permission),
+		TierLabel:       mcpTierLabel(mcpSettings.Permission),
+		TokenConfigured: mcpSettings.TokenHash != "",
+		TokenVersion:    mcpSettings.TokenVersion,
+		Endpoint:        "/mcp",
+		TokenOnce:       tokenOnce,
+	}
+	if mcpSettings.LastUsedAt != nil {
+		data.MCP.LastUsed = mcpSettings.LastUsedAt.In(local).Format("2006-01-02 15:04")
+	}
+
 	s.render(w, http.StatusOK, "admin.html", data)
+}
+
+func (s *Server) handleMCPSettings(w http.ResponseWriter, r *http.Request) {
+	session, _ := currentSession(r.Context())
+	if err := s.prepareAdminForm(w, r, session); err != nil {
+		s.renderError(w, r, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	tier, err := parseMCPTier(r.FormValue("permission_tier"))
+	if err != nil {
+		s.renderError(w, r, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	enabled := r.FormValue("enabled") == "1"
+	rotateToken := r.FormValue("rotate_token") == "1"
+	if tier == domain.MCPPermissionFull && enabled && r.FormValue("backup_confirmed") != "1" {
+		s.renderError(
+			w,
+			r,
+			http.StatusUnprocessableEntity,
+			"完全权限会允许 agent 修改全部管理配置。请先备份数据并确认风险。",
+		)
+		return
+	}
+
+	current, err := s.store.MCPSettings(r.Context())
+	if err != nil {
+		internalError(s.logger, w, r, err)
+		return
+	}
+	tokenOnce := ""
+	var tokenHash *string
+	if rotateToken || (enabled && current.TokenHash == "") {
+		token, err := auth.GenerateToken(32)
+		if err != nil {
+			internalError(s.logger, w, r, err)
+			return
+		}
+		hash := auth.HashToken(token)
+		tokenHash = &hash
+		tokenOnce = token
+	}
+	if enabled && current.TokenHash == "" && tokenHash == nil {
+		s.renderError(
+			w,
+			r,
+			http.StatusUnprocessableEntity,
+			"启用 MCP 前必须生成一个访问 token",
+		)
+		return
+	}
+
+	settings, err := s.store.UpdateMCPSettings(
+		r.Context(),
+		enabled,
+		tier,
+		tokenHash,
+	)
+	if err != nil {
+		internalError(s.logger, w, r, err)
+		return
+	}
+	event := "mcp.settings_updated"
+	notice := "MCP 设置已保存"
+	switch {
+	case enabled && !current.Enabled:
+		event = "mcp.enabled"
+		notice = "MCP 已启用"
+	case !enabled && current.Enabled:
+		event = "mcp.disabled"
+		notice = "MCP 已停用，现有 token 不再可用"
+	}
+	if tokenOnce != "" {
+		event = "mcp.token_rotated"
+		notice = "MCP token 已更新；离开页面前请立即保存新 token"
+	}
+	if err := s.store.AppendAudit(
+		r.Context(),
+		event,
+		map[string]any{
+			"enabled":         settings.Enabled,
+			"permission_tier": settings.Permission,
+			"token_rotated":   tokenOnce != "",
+			"token_version":   settings.TokenVersion,
+		},
+	); err != nil {
+		s.logger.WarnContext(r.Context(), "recording MCP settings audit failed", "error", err)
+	}
+
+	s.renderAdminPage(w, r, notice, tokenOnce)
 }
 
 func (s *Server) handleAdminUsername(w http.ResponseWriter, r *http.Request) {
@@ -945,6 +1075,30 @@ func parseCycleID(r *http.Request) (int64, error) {
 	}
 
 	return revisionID, nil
+}
+
+func parseMCPTier(value string) (domain.MCPPermissionTier, error) {
+	switch domain.MCPPermissionTier(strings.TrimSpace(value)) {
+	case domain.MCPPermissionBasic:
+		return domain.MCPPermissionBasic, nil
+	case domain.MCPPermissionAdvanced:
+		return domain.MCPPermissionAdvanced, nil
+	case domain.MCPPermissionFull:
+		return domain.MCPPermissionFull, nil
+	default:
+		return "", errors.New("MCP 权限档位不正确")
+	}
+}
+
+func mcpTierLabel(tier domain.MCPPermissionTier) string {
+	switch tier {
+	case domain.MCPPermissionAdvanced:
+		return "进阶"
+	case domain.MCPPermissionFull:
+		return "完全"
+	default:
+		return "基础"
+	}
 }
 
 func (s *Server) prepareAdminForm(

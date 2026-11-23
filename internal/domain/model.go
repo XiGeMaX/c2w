@@ -12,6 +12,15 @@ const (
 	RoleEmployee Role = "employee"
 )
 
+// MCPPermissionTier controls which MCP tools a token can discover and call.
+type MCPPermissionTier string
+
+const (
+	MCPPermissionBasic    MCPPermissionTier = "basic"
+	MCPPermissionAdvanced MCPPermissionTier = "advanced"
+	MCPPermissionFull     MCPPermissionTier = "full"
+)
+
 // ShiftKind mirrors the Sloop work/off distinction.
 type ShiftKind string
 
@@ -99,6 +108,17 @@ type AdminAccount struct {
 	UpdatedAt    time.Time
 }
 
+// MCPSettings is the single server-wide MCP access configuration. TokenHash
+// is a SHA-256 digest; the raw bearer token is never persisted.
+type MCPSettings struct {
+	Enabled      bool
+	Permission   MCPPermissionTier
+	TokenHash    string
+	TokenVersion int64
+	UpdatedAt    time.Time
+	LastUsedAt   *time.Time
+}
+
 // AccessCodeRecord is the credential and usage metadata for one cycle.
 type AccessCodeRecord struct {
 	GroupID         int64
@@ -127,6 +147,16 @@ type CycleSummary struct {
 	UseCount          int64
 	LastUsedAt        *time.Time
 	MemberCount       int
+}
+
+// CycleGroupStatistics is the aggregate view used by the MCP overview tool.
+type CycleGroupStatistics struct {
+	GroupCount         int
+	ActiveGroupCount   int
+	TotalAccessUses    int64
+	TotalGenerations   int64
+	TotalMembers       int
+	TotalActiveMembers int
 }
 
 // DayAttendance is one day in the current-month preview and workbook.
@@ -173,4 +203,12 @@ type CycleDayValue struct {
 	Title      string
 	Label      ExportLabel
 	IsPrimary  bool
+}
+
+// AuditEntry is one persisted administrative action.
+type AuditEntry struct {
+	ID        int64
+	Event     string
+	Detail    map[string]any
+	CreatedAt time.Time
 }

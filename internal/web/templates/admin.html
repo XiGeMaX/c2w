@@ -238,6 +238,120 @@
     {{end}}
   </section>
 
+  <section class="admin-section admin-section-wide" aria-labelledby="mcp-heading">
+    <header>
+      <h2 id="mcp-heading">Agent 与 MCP 接入</h2>
+      <p>通过 Bearer token 向受信任的 agent 开放周期读取、周期创建或完整管理能力。服务端按权限档位隐藏并拒绝越权工具。</p>
+    </header>
+
+    <div class="mcp-config">
+      <div class="mcp-status-line">
+        <div>
+          <span class="mcp-status {{if .MCP.Enabled}}is-enabled{{end}}">
+            {{if .MCP.Enabled}}运行中{{else}}已停用{{end}}
+          </span>
+          <strong>{{.MCP.TierLabel}}权限</strong>
+          <span>端点 <code>{{.MCP.Endpoint}}</code></span>
+        </div>
+        <dl>
+          <div>
+            <dt>Token</dt>
+            <dd>{{if .MCP.TokenConfigured}}已配置{{else}}未生成{{end}}</dd>
+          </div>
+          <div>
+            <dt>版本</dt>
+            <dd>{{.MCP.TokenVersion}}</dd>
+          </div>
+          <div>
+            <dt>最近使用</dt>
+            <dd>{{if .MCP.LastUsed}}{{.MCP.LastUsed}}{{else}}尚未使用{{end}}</dd>
+          </div>
+        </dl>
+      </div>
+
+      {{if .MCP.TokenOnce}}
+      <div class="mcp-token-once" role="alert">
+        <div>
+          <strong>新 token 只显示这一次</strong>
+          <p>复制后放入 MCP 客户端的 Authorization 请求头。关闭或刷新页面后无法再次查看。</p>
+        </div>
+        <div class="mcp-token-value">
+          <code id="mcp-token-once">{{.MCP.TokenOnce}}</code>
+          <button
+            class="secondary-button"
+            type="button"
+            data-copy-text-target="mcp-token-once"
+          >复制 token</button>
+        </div>
+      </div>
+      {{end}}
+
+      <form method="post" action="/admin/mcp" class="stack-form mcp-form" data-mcp-settings>
+        <input type="hidden" name="_csrf" value="{{.CSRFToken}}">
+
+        <label class="mcp-enable-toggle">
+          <input type="checkbox" name="enabled" value="1" {{if .MCP.Enabled}}checked{{end}}>
+          <span>
+            <strong>启用 MCP 端点</strong>
+            <small>停用后所有 MCP token 立即失效。</small>
+          </span>
+        </label>
+
+        <fieldset class="mcp-tier-fieldset">
+          <legend>权限档位</legend>
+          <label class="mcp-tier-option">
+            <input type="radio" name="permission_tier" value="basic" {{if eq .MCP.Tier "basic"}}checked{{end}}>
+            <span>
+              <strong>基础</strong>
+              <small>只读周期组、当前月考勤和项目文档。</small>
+            </span>
+          </label>
+          <label class="mcp-tier-option">
+            <input type="radio" name="permission_tier" value="advanced" {{if eq .MCP.Tier "advanced"}}checked{{end}}>
+            <span>
+              <strong>进阶</strong>
+              <small>在只读基础上创建周期组、追加不可变周期。</small>
+            </span>
+          </label>
+          <label class="mcp-tier-option">
+            <input type="radio" name="permission_tier" value="full" {{if eq .MCP.Tier "full"}}checked{{end}}>
+            <span>
+              <strong>完全</strong>
+              <small>读取全部管理数据，并可执行重命名、轮换访问码、启停、删除和配置修改。</small>
+            </span>
+          </label>
+        </fieldset>
+
+        <div class="mcp-risk-panel" data-mcp-risk>
+          <div>
+            <strong>完全权限风险</strong>
+            <p>获得 token 的 agent 可以修改 MCP 权限、换访问码、停用或删除周期，并让员工会话失效。请只在隔离环境中使用，并先完成可恢复的数据备份。</p>
+          </div>
+          <pre><code>docker compose stop c2w
+cp -a ./data "./data-backup-$(date +%Y%m%d-%H%M%S)"
+docker compose start c2w</code></pre>
+          <label class="mcp-backup-confirm">
+            <input type="checkbox" name="backup_confirmed" value="1">
+            <span>我已备份 <code>data/</code>，并理解完全权限的不可逆操作风险。</span>
+          </label>
+        </div>
+
+        <label class="mcp-rotate-toggle">
+          <input type="checkbox" name="rotate_token" value="1">
+          <span>
+            <strong>生成新 token</strong>
+            <small>旧 token 立即失效。首次启用且尚未生成 token 时会自动创建。</small>
+          </span>
+        </label>
+
+        <div class="mcp-form-actions">
+          <p>先阅读 <code>docs/reference/mcp.md</code> 和 <code>docs/guides/using-mcp.md</code>。</p>
+          <button class="primary-button" type="submit">保存 MCP 设置</button>
+        </div>
+      </form>
+    </div>
+  </section>
+
   <section class="admin-section admin-section-wide" aria-labelledby="account-heading">
     <header>
       <h2 id="account-heading">管理员账户</h2>

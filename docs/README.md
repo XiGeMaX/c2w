@@ -4,6 +4,16 @@
 
 - [值班考勤](../README.md)：项目能力、Docker 部署、配置、使用流程和本地开发。
 
+## 教程
+
+- [首次使用值班考勤](guides/getting-started.md)：从启动服务到发布周期、员工导出、日常维护和故障恢复。
+- [接入 MCP 使用指南](guides/using-mcp.md)：配置 token、连接 Codex，并按权限档位执行读取、创建和管理操作。
+- [使用 agent 创建和追加周期](guides/agent-cycle-creation.md)：预览分享数据、创建周期组、复用幂等键并追加不可变周期。
+
+## 参考
+
+- [值班考勤 MCP 参考](reference/mcp.md)：端点、认证、三档权限、完整工具目录、错误、分页和文档资源。
+
 ## 架构
 
 - [并行周期组](architecture/parallel-schedule-groups.md)：周期组模型、月度计算、冲突合并和管理操作约束。
