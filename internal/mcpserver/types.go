@@ -30,12 +30,11 @@ type overviewOutput struct {
 
 type cycleGroupSummary struct {
 	GroupID           int64  `json:"group_id"`
-	PrimaryRevisionID int64  `json:"primary_revision_id"`
 	Title             string `json:"title"`
 	Timezone          string `json:"timezone"`
 	Active            bool   `json:"active"`
 	MemberCount       int    `json:"member_count"`
-	PrimaryPhaseCount int    `json:"primary_phase_count"`
+	PhaseCount        int    `json:"phase_count"`
 	AccessCodeVersion int64  `json:"access_code_version"`
 	AccessCodeUses    int64  `json:"access_code_uses"`
 	CodeGenerations   int64  `json:"access_code_generations"`
@@ -73,18 +72,18 @@ type cycleSegmentView struct {
 	Sequence   int              `json:"sequence"`
 	Title      string           `json:"title"`
 	Timezone   string           `json:"timezone"`
-	IsPrimary  bool             `json:"is_primary"`
+	StartDay   int              `json:"start_day"`
+	EndDay     int              `json:"end_day"`
 	Entries    []cycleEntryView `json:"entries"`
 }
 
 type cycleGroupDetail struct {
-	GroupID           int64              `json:"group_id"`
-	Title             string             `json:"title"`
-	Timezone          string             `json:"timezone"`
-	Active            bool               `json:"active"`
-	PrimaryRevisionID int64              `json:"primary_revision_id"`
-	MemberCount       int                `json:"member_count"`
-	Segments          []cycleSegmentView `json:"segments"`
+	GroupID     int64              `json:"group_id"`
+	Title       string             `json:"title"`
+	Timezone    string             `json:"timezone"`
+	Active      bool               `json:"active"`
+	MemberCount int                `json:"member_count"`
+	Segments    []cycleSegmentView `json:"segments"`
 }
 
 type documentItem struct {
@@ -107,10 +106,17 @@ type documentOutput struct {
 }
 
 type calculateMonthInput struct {
-	GroupID          int64  `json:"group_id"`
-	AnchorRevisionID int64  `json:"anchor_revision_id" jsonschema:"revision ID of the cycle containing the employee's anchor"`
-	AnchorDate       string `json:"anchor_date" jsonschema:"anchor date in YYYY-MM-DD format inside the current month"`
-	Post             string `json:"post" jsonschema:"unique post text for the anchor date in the selected cycle"`
+	GroupID          int64              `json:"group_id"`
+	Anchors          []cycleAnchorInput `json:"anchors,omitempty" jsonschema:"one anchor per cycle segment: revision_id, YYYY-MM-DD anchor_date inside that segment's day range, and its unique post"`
+	AnchorRevisionID int64              `json:"anchor_revision_id,omitempty" jsonschema:"deprecated single-segment anchor revision ID"`
+	AnchorDate       string             `json:"anchor_date,omitempty" jsonschema:"deprecated single-segment anchor date in YYYY-MM-DD format"`
+	Post             string             `json:"post,omitempty" jsonschema:"deprecated single-segment anchor post"`
+}
+
+type cycleAnchorInput struct {
+	RevisionID int64  `json:"revision_id"`
+	AnchorDate string `json:"anchor_date"`
+	Post       string `json:"post"`
 }
 
 type dayAttendanceView struct {
@@ -120,44 +126,34 @@ type dayAttendanceView struct {
 }
 
 type cycleMonthView struct {
-	RevisionID int64               `json:"revision_id"`
-	Title      string              `json:"title"`
-	IsPrimary  bool                `json:"is_primary"`
-	Days       []dayAttendanceView `json:"days"`
-}
-
-type conflictView struct {
-	Day    int                `json:"day"`
-	Values []conflictDayValue `json:"values"`
-}
-
-type conflictDayValue struct {
-	RevisionID int64  `json:"revision_id"`
-	Title      string `json:"title"`
-	Label      string `json:"label"`
-	IsPrimary  bool   `json:"is_primary"`
+	RevisionID  int64               `json:"revision_id"`
+	Title       string              `json:"title"`
+	StartDay    int                 `json:"start_day"`
+	EndDay      int                 `json:"end_day"`
+	AnchorDate  string              `json:"anchor_date"`
+	AnchorPhase int                 `json:"anchor_phase"`
+	Days        []dayAttendanceView `json:"days"`
 }
 
 type calculateMonthOutput struct {
-	GroupID           int64               `json:"group_id"`
-	Year              int                 `json:"year"`
-	Month             int                 `json:"month"`
-	Timezone          string              `json:"timezone"`
-	AnchorPhase       int                 `json:"anchor_phase"`
-	PrimaryRevisionID int64               `json:"primary_revision_id"`
-	Days              []dayAttendanceView `json:"days"`
-	Cycles            []cycleMonthView    `json:"cycles"`
-	Conflicts         []conflictView      `json:"conflicts"`
+	GroupID  int64               `json:"group_id"`
+	Year     int                 `json:"year"`
+	Month    int                 `json:"month"`
+	Timezone string              `json:"timezone"`
+	Days     []dayAttendanceView `json:"days"`
+	Segments []cycleMonthView    `json:"segments"`
 }
 
 type cycleInput struct {
 	Share        string   `json:"share" jsonschema:"one complete Sloop share URL or z.* token"`
 	ExportLabels []string `json:"export_labels,omitempty" jsonschema:"optional per-entry labels: 24班, 白班, 夜班, or empty for off entries"`
 	Posts        []string `json:"posts,omitempty" jsonschema:"optional per-entry post overrides; every work entry must resolve to a non-empty post"`
+	StartDay     int      `json:"start_day,omitempty" jsonschema:"optional inclusive first day of month assigned to this cycle; omit all ranges to divide 1-31 evenly"`
+	EndDay       int      `json:"end_day,omitempty" jsonschema:"optional inclusive last day of month assigned to this cycle"`
 }
 
 type previewCycleSharesInput struct {
-	Shares []string `json:"shares" jsonschema:"one to 32 complete Sloop share URLs or z.* tokens"`
+	Shares []string `json:"shares" jsonschema:"one to 5 complete Sloop share URLs or z.* tokens"`
 }
 
 type previewCycleEntry struct {
@@ -192,15 +188,15 @@ type previewCycleSharesOutput struct {
 type createCycleGroupInput struct {
 	Title          string       `json:"title"`
 	AccessCode     string       `json:"access_code" jsonschema:"new unique access code containing 4 to 64 characters"`
-	Cycles         []cycleInput `json:"cycles" jsonschema:"one to 32 cycles using the same IANA timezone"`
-	PrimaryIndex   int          `json:"primary_index" jsonschema:"zero-based primary cycle index in the submitted cycles array"`
+	Cycles         []cycleInput `json:"cycles" jsonschema:"one to 5 cycles using the same IANA timezone, in day-range order"`
+	PrimaryIndex   *int         `json:"primary_index,omitempty" jsonschema:"deprecated and ignored; segments no longer have a primary cycle"`
 	IdempotencyKey string       `json:"idempotency_key" jsonschema:"stable key reused only when retrying the same create intent"`
 }
 
 type appendCyclesInput struct {
 	GroupID         int64        `json:"group_id"`
 	Cycles          []cycleInput `json:"cycles" jsonschema:"one or more immutable cycles to append"`
-	PrimarySequence *int         `json:"primary_sequence,omitempty" jsonschema:"optional absolute zero-based primary sequence after append; omit to preserve current primary"`
+	PrimarySequence *int         `json:"primary_sequence,omitempty" jsonschema:"deprecated and ignored; segments no longer have a primary cycle"`
 	IdempotencyKey  string       `json:"idempotency_key"`
 }
 
@@ -304,12 +300,11 @@ func cycleGroupSummaryFromDomain(item domain.CycleSummary) cycleGroupSummary {
 	}
 	return cycleGroupSummary{
 		GroupID:           item.GroupID,
-		PrimaryRevisionID: item.PrimaryRevisionID,
 		Title:             item.Title,
 		Timezone:          item.Timezone,
 		Active:            item.Active,
 		MemberCount:       item.MemberCount,
-		PrimaryPhaseCount: item.PhaseCount,
+		PhaseCount:        item.PhaseCount,
 		AccessCodeVersion: item.CodeVersion,
 		AccessCodeUses:    item.UseCount,
 		CodeGenerations:   item.GenerationCount,
@@ -322,22 +317,20 @@ func cycleGroupSummaryFromDomain(item domain.CycleSummary) cycleGroupSummary {
 func cycleGroupDetailFromDomain(item domain.ScheduleTimeline) cycleGroupDetail {
 	segments := make([]cycleSegmentView, 0, len(item.Segments))
 	for _, segment := range item.Segments {
-		segments = append(segments, cycleSegmentFromDomain(segment, item.PrimaryRevisionID))
+		segments = append(segments, cycleSegmentFromDomain(segment))
 	}
 	return cycleGroupDetail{
-		GroupID:           item.GroupID,
-		Title:             item.Title,
-		Timezone:          item.Timezone,
-		Active:            item.Active,
-		PrimaryRevisionID: item.PrimaryRevisionID,
-		MemberCount:       len(item.Segments),
-		Segments:          segments,
+		GroupID:     item.GroupID,
+		Title:       item.Title,
+		Timezone:    item.Timezone,
+		Active:      item.Active,
+		MemberCount: len(item.Segments),
+		Segments:    segments,
 	}
 }
 
 func cycleSegmentFromDomain(
 	item domain.TimelineSegment,
-	primaryRevisionID int64,
 ) cycleSegmentView {
 	entries := make([]cycleEntryView, 0, len(item.Schedule.Entries))
 	for _, entry := range item.Schedule.Entries {
@@ -357,7 +350,8 @@ func cycleSegmentFromDomain(
 		Sequence:   item.Sequence,
 		Title:      item.Title,
 		Timezone:   item.Schedule.Timezone,
-		IsPrimary:  item.RevisionID == primaryRevisionID,
+		StartDay:   item.StartDay,
+		EndDay:     item.EndDay,
 		Entries:    entries,
 	}
 }

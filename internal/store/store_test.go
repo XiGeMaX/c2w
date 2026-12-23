@@ -365,10 +365,9 @@ func TestPublishTimelineAppendPreservesExistingSchedule(t *testing.T) {
 		"合并时间线",
 		"Asia/Shanghai",
 		[]domain.TimelineSegmentPlan{
-			{Schedule: firstSchedule},
-			{Schedule: secondSchedule},
+			{Schedule: firstSchedule, StartDay: 1, EndDay: 10},
+			{Schedule: secondSchedule, StartDay: 11, EndDay: 31},
 		},
-		0,
 		"timeline-code-hash",
 		"timeline-code-lookup",
 	)
@@ -383,8 +382,19 @@ func TestPublishTimelineAppendPreservesExistingSchedule(t *testing.T) {
 	updated, err := persistence.UpdateTimeline(
 		ctx,
 		timeline.GroupID,
-		[]domain.TimelineSegmentPlan{{Schedule: thirdSchedule}},
-		2,
+		[]domain.TimelineSegmentPlan{
+			{
+				Schedule: timeline.Segments[0].Schedule,
+				StartDay: 1,
+				EndDay:   10,
+			},
+			{
+				Schedule: timeline.Segments[1].Schedule,
+				StartDay: 11,
+				EndDay:   20,
+			},
+			{Schedule: thirdSchedule, StartDay: 21, EndDay: 31},
+		},
 	)
 	if err != nil {
 		t.Fatalf("UpdateTimeline() error = %v", err)
@@ -395,9 +405,11 @@ func TestPublishTimelineAppendPreservesExistingSchedule(t *testing.T) {
 	if updated.Segments[0].Schedule.Entries[0].PostText != "北闸" {
 		t.Fatalf("existing schedule was overwritten: %#v", updated.Segments[0].Schedule)
 	}
-	if updated.PrimaryRevisionID != updated.Segments[2].RevisionID {
-		t.Fatalf("primary revision = %d, want %d",
-			updated.PrimaryRevisionID, updated.Segments[2].RevisionID)
+	if updated.Segments[2].StartDay != 21 || updated.Segments[2].EndDay != 31 {
+		t.Fatalf("appended segment range = %#v", updated.Segments[2])
+	}
+	if updated.Segments[0].RevisionID != timeline.Segments[0].RevisionID {
+		t.Fatalf("existing revision id changed: %d", updated.Segments[0].RevisionID)
 	}
 
 	summaries, err := persistence.ListCycleSummaries(ctx)
@@ -424,11 +436,10 @@ func TestDeleteTimelineSegmentOnlyRemovesSelectedMember(t *testing.T) {
 		"可删除时间线",
 		"Asia/Shanghai",
 		[]domain.TimelineSegmentPlan{
-			{Schedule: testSchedule("首周期", "北闸")},
-			{Schedule: testSchedule("中间周期", "南门")},
-			{Schedule: testSchedule("末尾周期", "东门")},
+			{Schedule: testSchedule("首周期", "北闸"), StartDay: 1, EndDay: 10},
+			{Schedule: testSchedule("中间周期", "南门"), StartDay: 11, EndDay: 20},
+			{Schedule: testSchedule("末尾周期", "东门"), StartDay: 21, EndDay: 31},
 		},
-		0,
 		"timeline-delete-hash",
 		"timeline-delete-lookup",
 	)
@@ -465,6 +476,10 @@ func TestDeleteTimelineSegmentOnlyRemovesSelectedMember(t *testing.T) {
 		updated.Segments[1].Sequence != 1 {
 		t.Fatalf("remaining segments were modified: %#v", updated.Segments)
 	}
+	if updated.Segments[0].StartDay != 1 || updated.Segments[0].EndDay != 20 ||
+		updated.Segments[1].StartDay != 21 || updated.Segments[1].EndDay != 31 {
+		t.Fatalf("gap was not absorbed by the previous segment: %#v", updated.Segments)
+	}
 	if _, err := persistence.ScheduleByRevisionID(
 		ctx,
 		timeline.Segments[1].RevisionID,
@@ -493,8 +508,9 @@ func TestDeleteTimelineSegmentOnlyRemovesSelectedMember(t *testing.T) {
 		t.Fatalf("TimelineByOwnerRevision() after primary delete error = %v", err)
 	}
 	if len(updated.Segments) != 1 ||
-		updated.PrimaryRevisionID != updated.Segments[0].RevisionID ||
-		updated.Segments[0].Sequence != 0 {
+		updated.Segments[0].Sequence != 0 ||
+		updated.Segments[0].StartDay != 1 ||
+		updated.Segments[0].EndDay != 31 {
 		t.Fatalf("group after primary delete = %#v", updated)
 	}
 
@@ -609,8 +625,12 @@ func TestMigrationFromTimelineSchemaCreatesParallelGroup(t *testing.T) {
 	if err != nil {
 		t.Fatalf("TimelineByOwnerRevision() error = %v", err)
 	}
-	if group.GroupID != 1 || group.PrimaryRevisionID != 1 || len(group.Segments) != 2 {
+	if group.GroupID != 1 || len(group.Segments) != 2 {
 		t.Fatalf("migrated group = %#v", group)
+	}
+	if group.Segments[0].StartDay != 1 || group.Segments[0].EndDay != 15 ||
+		group.Segments[1].StartDay != 16 || group.Segments[1].EndDay != 31 {
+		t.Fatalf("migrated ranges = %#v", group.Segments)
 	}
 	access, err := persistence.AccessCodeForRevision(ctx, group.GroupID)
 	if err != nil {

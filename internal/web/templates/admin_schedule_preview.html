@@ -3,13 +3,13 @@
   <header class="stage-heading stage-heading-wide preview-masthead">
     <h1>{{.TimelineTitle}}</h1>
     <p class="stage-meta">
-      {{if .IsUpdate}}管理并行周期组{{else}}发布新的并行周期组{{end}}
-      <span data-timeline-cycle-count>{{.CycleCount}} 个周期 · 同一自然日并行计算</span>
+      {{if .IsUpdate}}管理分段周期组{{else}}发布新的分段周期组{{end}}
+      <span data-timeline-cycle-count>{{.CycleCount}} 个周期 · 按月份日期分段轮转</span>
     </p>
   </header>
 
   <div class="preview-note">
-    <p>每个周期都从当月 1 日独立计算到月底。员工只在一个周期定位，同一日期偏移会映射到全部周期；导出采用主周期，冲突会在员工预览中提示。</p>
+    <p>每个周期只负责月份中的一段固定日期。员工需要按周期数量逐段定位（每个周期定位一次，且只能选择该周期的日期区间），系统最后把各段合并成整月考勤。一个周期组最多由 5 个周期组成。</p>
   </div>
 
   <form method="post" action="/admin/schedule/publish" class="timeline-publish-form">
@@ -54,6 +54,32 @@
       {{end}}
     </div>
 
+    <section class="month-partition" data-month-partition data-month-days="{{.MonthDays}}">
+      <header class="month-partition-heading">
+        <div>
+          <p class="surface-kicker">MONTH / SEGMENTS</p>
+          <h2>{{.MonthLabel}}周期分割</h2>
+        </div>
+        <p class="month-partition-hint">
+          左右拖动分割线，像分割磁盘空间一样划分每个周期的日期。分割线显示具体几号；每个周期至少保留 1 天，最后一个周期始终延续到月底（分割点最晚 27 号，保证短月也能定位）。
+        </p>
+      </header>
+      <div class="month-partition-viewport">
+        <div class="month-partition-track" data-partition-track></div>
+        <div class="month-partition-ruler" data-partition-ruler aria-hidden="true"></div>
+      </div>
+      <ol class="month-partition-legend" data-partition-legend>
+        {{range .Cycles}}
+        <li data-partition-legend-item="{{.Index}}" data-tone="{{.Index}}">
+          <span class="partition-swatch" aria-hidden="true"></span>
+          <strong>{{.Title}}</strong>
+          <span data-legend-range>{{.StartDay}}–{{.EndDay}}日</span>
+        </li>
+        {{end}}
+      </ol>
+      <p class="month-partition-readout" data-partition-readout aria-live="polite"></p>
+    </section>
+
     <div class="timeline-cycle-list">
       {{range .Cycles}}
       {{$cycle := .}}
@@ -61,24 +87,16 @@
         class="timeline-cycle-card"
         data-timeline-cycle
         data-cycle-index="{{.Index}}"
+        data-cycle-title="{{.Title}}"
+        data-tone="{{.Index}}"
       >
         <header class="timeline-cycle-heading">
           <div>
-            <p class="stage-context" data-cycle-label>周期 {{.Number}}</p>
+            <p class="stage-context"><span data-cycle-label>周期 {{.Number}}</span> · <span data-card-range>{{.StartDay}}–{{.EndDay}}日</span></p>
             <h2>{{.Title}}</h2>
             <p>{{.Timezone}} · {{.PhaseCount}} 项 · {{if .Existing}}已发布周期{{else}}待发布周期{{end}}</p>
           </div>
           <div class="timeline-cycle-tools">
-            <label class="primary-cycle-choice">
-              <input
-                type="radio"
-                name="primary_sequence"
-                value="{{.Index}}"
-                {{if .IsPrimary}}checked{{end}}
-                required
-              >
-              <span>主周期</span>
-            </label>
             <span class="cycle-status {{if .Existing}}is-active{{else}}is-disabled{{end}}">
               {{if .Existing}}保留原文{{else}}新周期{{end}}
             </span>
@@ -92,6 +110,8 @@
                 formnovalidate
                 data-confirm-segment-delete
                 data-segment-title="{{.Title}}"
+                data-segment-start="{{.StartDay}}"
+                data-segment-end="{{.EndDay}}"
               >删除此周期</button>
               {{end}}
             {{else}}
@@ -105,6 +125,8 @@
         </header>
 
         <input type="hidden" name="revision_{{.Index}}" value="{{.RevisionID}}">
+        <input type="hidden" name="start_day_{{.Index}}" value="{{.StartDay}}" data-segment-start-input>
+        <input type="hidden" name="end_day_{{.Index}}" value="{{.EndDay}}" data-segment-end-input>
         {{if not .Existing}}
         <textarea name="share_token_{{.Index}}" hidden>{{.Token}}</textarea>
         {{end}}
@@ -176,7 +198,7 @@
     <div class="preview-actions">
       <a class="quiet-button" href="/admin">取消</a>
       <button class="primary-button" type="submit">
-        {{if .IsUpdate}}保存周期组{{else}}发布并行周期组{{end}}
+        {{if .IsUpdate}}保存周期组{{else}}发布分段周期组{{end}}
       </button>
     </div>
   </form>

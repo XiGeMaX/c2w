@@ -38,7 +38,7 @@ func (s *Service) addReadTools(server *mcp.Server) {
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "attendance_calculate_month",
 		Title:       "计算当前月考勤",
-		Description: "Resolve one post/date anchor and calculate the current month across every cycle in a group. The primary cycle determines exported labels.",
+		Description: "Resolve one post/date anchor per date segment and merge all segments into the current month's attendance.",
 		Annotations: readOnlyAnnotations("计算当前月考勤"),
 	}, s.calculateMonth)
 
@@ -144,17 +144,10 @@ func (s *Service) calculateMonth(
 	_ *mcp.CallToolRequest,
 	input calculateMonthInput,
 ) (*mcp.CallToolResult, calculateMonthOutput, error) {
-	if input.GroupID <= 0 || input.AnchorRevisionID <= 0 {
+	if input.GroupID <= 0 {
 		return nil, calculateMonthOutput{}, toolError(
 			"INVALID_ARGUMENT",
-			"group_id and anchor_revision_id must be positive",
-		)
-	}
-	anchorDate, err := time.Parse(time.DateOnly, strings.TrimSpace(input.AnchorDate))
-	if err != nil {
-		return nil, calculateMonthOutput{}, toolError(
-			"INVALID_ARGUMENT",
-			"anchor_date must use YYYY-MM-DD",
+			"group_id must be positive",
 		)
 	}
 	group, err := s.store.TimelineByOwnerRevision(ctx, input.GroupID)
@@ -165,20 +158,56 @@ func (s *Service) calculateMonth(
 		return nil, calculateMonthOutput{}, toolError("INTERNAL", "failed to read the cycle group")
 	}
 
-	phase, err := schedule.ResolveTimelinePhase(
-		group,
-		input.AnchorRevisionID,
-		input.Post,
-		anchorDate,
-	)
+	specs := make([]schedule.AnchorInput, 0, len(input.Anchors))
+	switch {
+	case len(input.Anchors) > 0:
+		for index, anchor := range input.Anchors {
+			anchorDate, parseErr := time.Parse(
+				time.DateOnly,
+				strings.TrimSpace(anchor.AnchorDate),
+			)
+			if parseErr != nil {
+				return nil, calculateMonthOutput{}, toolError(
+					"INVALID_ARGUMENT",
+					fmt.Sprintf("anchors[%d].anchor_date must use YYYY-MM-DD", index),
+				)
+			}
+			specs = append(specs, schedule.AnchorInput{
+				RevisionID: anchor.RevisionID,
+				AnchorDate: anchorDate,
+				Post:       anchor.Post,
+			})
+		}
+	case input.AnchorRevisionID > 0 && strings.TrimSpace(input.AnchorDate) != "":
+		anchorDate, parseErr := time.Parse(
+			time.DateOnly,
+			strings.TrimSpace(input.AnchorDate),
+		)
+		if parseErr != nil {
+			return nil, calculateMonthOutput{}, toolError(
+				"INVALID_ARGUMENT",
+				"anchor_date must use YYYY-MM-DD",
+			)
+		}
+		specs = append(specs, schedule.AnchorInput{
+			RevisionID: input.AnchorRevisionID,
+			AnchorDate: anchorDate,
+			Post:       input.Post,
+		})
+	default:
+		return nil, calculateMonthOutput{}, toolError(
+			"INVALID_ARGUMENT",
+			"anchors must contain one anchor for every cycle segment",
+		)
+	}
+
+	resolvedAnchors, err := schedule.ResolveTimelineAnchors(group, specs, s.now())
 	if err != nil {
 		return nil, calculateMonthOutput{}, toolError("INVALID_ARGUMENT", err.Error())
 	}
-	month, err := schedule.CalculateParallelGroupMonth(
+	month, err := schedule.CalculateSegmentGroupMonth(
 		group,
-		input.AnchorRevisionID,
-		anchorDate,
-		phase,
+		resolvedAnchors,
 		s.now(),
 	)
 	if err != nil {
@@ -193,47 +222,34 @@ func (s *Service) calculateMonth(
 			PostText: day.PostText,
 		})
 	}
-	cycles := make([]cycleMonthView, 0, len(month.Cycles))
-	for _, cycle := range month.Cycles {
-		cycleDays := make([]dayAttendanceView, 0, len(cycle.Days))
-		for _, day := range cycle.Days {
-			cycleDays = append(cycleDays, dayAttendanceView{
+	segments := make([]cycleMonthView, 0, len(month.Segments))
+	for _, segment := range month.Segments {
+		segmentDays := make([]dayAttendanceView, 0, len(segment.Days))
+		for _, day := range segment.Days {
+			segmentDays = append(segmentDays, dayAttendanceView{
 				Day:      day.Day,
 				Label:    string(day.Label),
 				PostText: day.PostText,
 			})
 		}
-		cycles = append(cycles, cycleMonthView{
-			RevisionID: cycle.RevisionID,
-			Title:      cycle.Title,
-			IsPrimary:  cycle.IsPrimary,
-			Days:       cycleDays,
+		segments = append(segments, cycleMonthView{
+			RevisionID:  segment.RevisionID,
+			Title:       segment.Title,
+			StartDay:    segment.StartDay,
+			EndDay:      segment.EndDay,
+			AnchorDate:  segment.AnchorDate.Format(time.DateOnly),
+			AnchorPhase: segment.AnchorPhase,
+			Days:        segmentDays,
 		})
-	}
-	conflicts := make([]conflictView, 0, len(month.Conflicts))
-	for _, conflict := range month.Conflicts {
-		values := make([]conflictDayValue, 0, len(conflict.Values))
-		for _, value := range conflict.Values {
-			values = append(values, conflictDayValue{
-				RevisionID: value.RevisionID,
-				Title:      value.Title,
-				Label:      string(value.Label),
-				IsPrimary:  value.IsPrimary,
-			})
-		}
-		conflicts = append(conflicts, conflictView{Day: conflict.Day, Values: values})
 	}
 
 	return nil, calculateMonthOutput{
-		GroupID:           group.GroupID,
-		Year:              month.Year,
-		Month:             int(month.Month),
-		Timezone:          group.Timezone,
-		AnchorPhase:       phase,
-		PrimaryRevisionID: month.PrimaryRevisionID,
-		Days:              days,
-		Cycles:            cycles,
-		Conflicts:         conflicts,
+		GroupID:  group.GroupID,
+		Year:     month.Year,
+		Month:    int(month.Month),
+		Timezone: group.Timezone,
+		Days:     days,
+		Segments: segments,
 	}, nil
 }
 

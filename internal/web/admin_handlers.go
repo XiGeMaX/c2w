@@ -44,19 +44,18 @@ type adminMCPView struct {
 }
 
 type adminCycleView struct {
-	GroupID           int64
-	PrimaryRevisionID int64
-	Title             string
-	Timezone          string
-	PhaseCount        int
-	PublishedAt       string
-	UpdatedAt         string
-	Active            bool
-	CodeVersion       int64
-	GenerationCount   int64
-	UseCount          int64
-	LastUsed          string
-	MemberCount       int
+	GroupID         int64
+	Title           string
+	Timezone        string
+	PhaseCount      int
+	PublishedAt     string
+	UpdatedAt       string
+	Active          bool
+	CodeVersion     int64
+	GenerationCount int64
+	UseCount        int64
+	LastUsed        string
+	MemberCount     int
 }
 
 type schedulePreviewPageData struct {
@@ -67,8 +66,9 @@ type schedulePreviewPageData struct {
 	SuggestedAccessCode string
 	Cycles              []schedulePreviewCycle
 	CycleCount          int
-	PrimarySequence     int
 	TodayDate           string
+	MonthLabel          string
+	MonthDays           int
 }
 
 type schedulePreviewCycle struct {
@@ -81,7 +81,10 @@ type schedulePreviewCycle struct {
 	Title          string
 	Timezone       string
 	PhaseCount     int
-	IsPrimary      bool
+	StartDay       int
+	EndDay         int
+	SpanDays       int
+	Last           bool
 	Entries        []schedulePreviewEntry
 	HasPostIssue   bool
 	PostIssueIndex int
@@ -168,19 +171,18 @@ func (s *Server) renderAdminPage(
 			data.DisabledCount++
 		}
 		data.Cycles = append(data.Cycles, adminCycleView{
-			GroupID:           cycle.GroupID,
-			PrimaryRevisionID: cycle.PrimaryRevisionID,
-			Title:             cycle.Title,
-			Timezone:          cycle.Timezone,
-			PhaseCount:        cycle.PhaseCount,
-			PublishedAt:       cycle.PublishedAt.In(local).Format("2006-01-02 15:04"),
-			UpdatedAt:         cycle.UpdatedAt.In(local).Format("2006-01-02 15:04"),
-			Active:            cycle.Active,
-			CodeVersion:       cycle.CodeVersion,
-			GenerationCount:   cycle.GenerationCount,
-			UseCount:          cycle.UseCount,
-			LastUsed:          lastUsed,
-			MemberCount:       cycle.MemberCount,
+			GroupID:         cycle.GroupID,
+			Title:           cycle.Title,
+			Timezone:        cycle.Timezone,
+			PhaseCount:      cycle.PhaseCount,
+			PublishedAt:     cycle.PublishedAt.In(local).Format("2006-01-02 15:04"),
+			UpdatedAt:       cycle.UpdatedAt.In(local).Format("2006-01-02 15:04"),
+			Active:          cycle.Active,
+			CodeVersion:     cycle.CodeVersion,
+			GenerationCount: cycle.GenerationCount,
+			UseCount:        cycle.UseCount,
+			LastUsed:        lastUsed,
+			MemberCount:     cycle.MemberCount,
 		})
 	}
 
@@ -697,14 +699,19 @@ func (s *Server) handleSchedulePreview(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	cycles := make([]schedulePreviewCycle, 0, len(parsedShares)+4)
-	primarySequence := 0
+	existingSegments := []domain.TimelineSegment{}
 	if existing != nil {
-		for _, segment := range existing.Segments {
-			isPrimary := segment.RevisionID == existing.PrimaryRevisionID
-			if isPrimary {
-				primarySequence = len(cycles)
-			}
+		existingSegments = existing.Segments
+	}
+	ranges, err := schedule.DistributeDayRanges(existingSegments, len(parsedShares))
+	if err != nil {
+		s.renderError(w, r, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+
+	cycles := make([]schedulePreviewCycle, 0, len(existingSegments)+len(parsedShares))
+	if existing != nil {
+		for index, segment := range existing.Segments {
 			cycles = append(cycles, schedulePreviewCycle{
 				Index:      len(cycles),
 				Number:     len(cycles) + 1,
@@ -714,12 +721,16 @@ func (s *Server) handleSchedulePreview(w http.ResponseWriter, r *http.Request) {
 				Title:      segment.Title,
 				Timezone:   existing.Timezone,
 				PhaseCount: len(segment.Schedule.Entries),
-				IsPrimary:  isPrimary,
+				StartDay:   ranges[index].StartDay,
+				EndDay:     ranges[index].EndDay,
+				SpanDays:   ranges[index].EndDay - ranges[index].StartDay + 1,
 				Entries:    previewEntriesFromSchedule(segment.Schedule, nil, nil),
 			})
 		}
 	}
+	existingCount := len(cycles)
 	for index, parsed := range parsedShares {
+		currentRange := ranges[existingCount+index]
 		cycles = append(cycles, schedulePreviewCycle{
 			Index:      len(cycles),
 			Number:     len(cycles) + 1,
@@ -727,8 +738,14 @@ func (s *Server) handleSchedulePreview(w http.ResponseWriter, r *http.Request) {
 			Title:      parsed.Title,
 			Timezone:   parsed.Timezone,
 			PhaseCount: len(parsed.Entries),
+			StartDay:   currentRange.StartDay,
+			EndDay:     currentRange.EndDay,
+			SpanDays:   currentRange.EndDay - currentRange.StartDay + 1,
 			Entries:    previewEntriesFromParsed(parsed, nil, nil),
 		})
+	}
+	if len(cycles) > 0 {
+		cycles[len(cycles)-1].Last = true
 	}
 
 	title := "合并周期"
@@ -744,9 +761,29 @@ func (s *Server) handleSchedulePreview(w http.ResponseWriter, r *http.Request) {
 	}
 	markPreviewPostIssues(cycles)
 
+	displayTimezone := timezone
+	if displayTimezone == "" {
+		displayTimezone = "Asia/Shanghai"
+	}
+	location, err := time.LoadLocation(displayTimezone)
+	if err != nil {
+		location = s.now().Location()
+	}
+	monthMoment := s.now().In(location)
+	monthDays := time.Date(
+		monthMoment.Year(),
+		monthMoment.Month()+1,
+		0,
+		0,
+		0,
+		0,
+		0,
+		location,
+	).Day()
+
 	s.render(w, http.StatusOK, "admin_schedule_preview.html", schedulePreviewPageData{
 		pageData: pageData{
-			Title:     "并行周期组",
+			Title:     "分段周期组",
 			Page:      "admin-preview",
 			BodyClass: "page-admin-preview",
 			CSRFToken: session.CSRFToken,
@@ -759,8 +796,9 @@ func (s *Server) handleSchedulePreview(w http.ResponseWriter, r *http.Request) {
 		SuggestedAccessCode: suggestedCode,
 		Cycles:              cycles,
 		CycleCount:          len(cycles),
-		PrimarySequence:     primarySequence,
 		TodayDate:           s.now().Format(time.DateOnly),
+		MonthLabel:          monthMoment.Format("2006年1月"),
+		MonthDays:           monthDays,
 	})
 }
 
@@ -777,7 +815,7 @@ func (s *Server) handleSchedulePublish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cycleCount, err := strconv.Atoi(r.FormValue("cycle_count"))
-	if err != nil || cycleCount <= 0 || cycleCount > 32 {
+	if err != nil || cycleCount <= 0 || cycleCount > domain.MaxTimelineSegments {
 		s.renderError(w, r, http.StatusUnprocessableEntity, "周期数量不正确")
 		return
 	}
@@ -788,9 +826,9 @@ func (s *Server) handleSchedulePublish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	primarySequence, err := strconv.Atoi(r.FormValue("primary_sequence"))
-	if err != nil || primarySequence < 0 || primarySequence >= cycleCount {
-		s.renderError(w, r, http.StatusUnprocessableEntity, "请选择一个主周期")
+	defaultRanges, err := schedule.DefaultDayRanges(cycleCount)
+	if err != nil {
+		s.renderError(w, r, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
 
@@ -866,29 +904,31 @@ func (s *Server) handleSchedulePublish(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
+		dayRange, rangeErr := parsePublishDayRange(r, index, defaultRanges[index])
+		if rangeErr != nil {
+			s.renderError(w, r, http.StatusUnprocessableEntity, rangeErr.Error())
+			return
+		}
 		segments = append(segments, domain.TimelineSegment{
 			RevisionID: revisionID,
 			Sequence:   index,
 			Title:      current.Title,
+			StartDay:   dayRange.StartDay,
+			EndDay:     dayRange.EndDay,
 			Schedule:   current,
 		})
-		if revisionID == 0 {
-			plans = append(plans, domain.TimelineSegmentPlan{Schedule: current})
-		}
+		plans = append(plans, domain.TimelineSegmentPlan{
+			Schedule: current,
+			StartDay: dayRange.StartDay,
+			EndDay:   dayRange.EndDay,
+		})
 	}
 
-	primaryRevisionID := segments[primarySequence].RevisionID
-	if primaryRevisionID == 0 {
-		// New revisions receive their IDs inside the transaction. Any zero value
-		// is sufficient for pre-publication membership validation.
-		primaryRevisionID = segments[0].RevisionID
-	}
 	previewTimeline := domain.ScheduleTimeline{
-		GroupID:           timelineID,
-		Title:             title,
-		Timezone:          timezone,
-		PrimaryRevisionID: primaryRevisionID,
-		Segments:          segments,
+		GroupID:  timelineID,
+		Title:    title,
+		Timezone: timezone,
+		Segments: segments,
 	}
 	if err := schedule.ValidateTimeline(previewTimeline); err != nil {
 		s.renderError(w, r, http.StatusUnprocessableEntity, publishErrorMessage(err))
@@ -913,7 +953,6 @@ func (s *Server) handleSchedulePublish(w http.ResponseWriter, r *http.Request) {
 			title,
 			timezone,
 			plans,
-			primarySequence,
 			codeHash,
 			auth.HashToken(code),
 		)
@@ -928,7 +967,6 @@ func (s *Server) handleSchedulePublish(w http.ResponseWriter, r *http.Request) {
 			r.Context(),
 			timelineID,
 			plans,
-			primarySequence,
 		)
 		if errors.Is(err, store.ErrNotConfigured) {
 			s.renderError(w, r, http.StatusNotFound, "周期组不存在")
@@ -944,9 +982,8 @@ func (s *Server) handleSchedulePublish(w http.ResponseWriter, r *http.Request) {
 		r.Context(),
 		event,
 		map[string]any{
-			"timeline_id":         published.GroupID,
-			"primary_revision_id": published.PrimaryRevisionID,
-			"member_count":        len(published.Segments),
+			"timeline_id":  published.GroupID,
+			"member_count": len(published.Segments),
 		},
 	); err != nil {
 		s.logger.WarnContext(r.Context(), "recording timeline audit failed", "error", err)
@@ -981,10 +1018,57 @@ func parseShareTokens(value string) ([]string, error) {
 		}
 		tokens = append(tokens, token)
 	}
-	if len(tokens) > 32 {
-		return nil, errors.New("一次最多合并 32 个周期")
+	if len(tokens) > domain.MaxTimelineSegments {
+		return nil, errors.New("一次最多合并 5 个周期")
 	}
 	return tokens, nil
+}
+
+func parsePublishDayRange(
+	r *http.Request,
+	index int,
+	fallback schedule.DayRange,
+) (schedule.DayRange, error) {
+	startValue := strings.TrimSpace(r.FormValue(fmt.Sprintf("start_day_%d", index)))
+	endValue := strings.TrimSpace(r.FormValue(fmt.Sprintf("end_day_%d", index)))
+	if startValue == "" {
+		startValue = strings.TrimSpace(r.FormValue(fmt.Sprintf("start_%d", index)))
+	}
+	if endValue == "" {
+		endValue = strings.TrimSpace(r.FormValue(fmt.Sprintf("end_%d", index)))
+	}
+
+	startDay := fallback.StartDay
+	endDay := fallback.EndDay
+	if startValue != "" {
+		parsed, err := parseDayOfMonth(startValue)
+		if err != nil {
+			return schedule.DayRange{}, fmt.Errorf("第 %d 个周期的开始日期不正确", index+1)
+		}
+		startDay = parsed
+	}
+	if endValue != "" {
+		parsed, err := parseDayOfMonth(endValue)
+		if err != nil {
+			return schedule.DayRange{}, fmt.Errorf("第 %d 个周期的结束日期不正确", index+1)
+		}
+		endDay = parsed
+	}
+	if startDay < 1 || endDay > domain.TotalMonthDays || startDay > endDay {
+		return schedule.DayRange{}, fmt.Errorf("第 %d 个周期的日期范围不正确", index+1)
+	}
+	return schedule.DayRange{StartDay: startDay, EndDay: endDay}, nil
+}
+
+func parseDayOfMonth(value string) (int, error) {
+	if parsed, err := strconv.Atoi(value); err == nil {
+		return parsed, nil
+	}
+	parsed, err := time.Parse(time.DateOnly, value)
+	if err != nil {
+		return 0, err
+	}
+	return parsed.Day(), nil
 }
 
 func previewEntriesFromParsed(

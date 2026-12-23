@@ -4,14 +4,14 @@
   id="employee-app"
   data-has-schedule="{{.HasSchedule}}"
   data-group="{{.GroupID}}"
-  data-primary-revision="{{.PrimaryRevisionID}}"
-  data-revision="{{.SelectedRevisionID}}"
   data-month-title="{{.MonthTitle}}"
+  data-today="{{.TodayDate}}"
+  data-segments="{{.SegmentsJSON}}"
 >
   <section class="anchor-panel" id="anchor-panel" aria-labelledby="anchor-title">
     <header class="stage-heading stage-heading-wide">
       <h1 id="anchor-title">定位我的班表</h1>
-      <p class="stage-meta">{{.MonthTitle}} · 选择最近一次上班记录</p>
+      <p class="stage-meta">{{.MonthTitle}} · 按周期分段逐段定位</p>
     </header>
 
     {{if not .HasSchedule}}
@@ -20,27 +20,41 @@
       <a class="quiet-button" href="/access">返回</a>
     </div>
     {{else}}
-    <form id="anchor-form" class="anchor-form" novalidate>
-      {{if gt (len .CycleOptions) 1}}
-      <div class="anchor-cycle-field">
-        <label class="field-label" for="anchor-cycle">定位周期</label>
-        <select class="field-input" id="anchor-cycle">
-          {{range .CycleOptions}}
-          <option value="{{.RevisionID}}" {{if eq .RevisionID $.SelectedRevisionID}}selected{{end}}>
-            {{.Title}}{{if .IsPrimary}} · 主周期{{end}}
-          </option>
-          {{end}}
-        </select>
+    <div class="anchor-progress" id="anchor-progress">
+      <p class="anchor-progress-heading" aria-live="polite">
+        <span>第 <strong id="anchor-step-current">1</strong> / <span id="anchor-step-total">{{len .Segments}}</span> 段</span>
+        <span class="anchor-progress-title" id="anchor-step-title"></span>
+      </p>
+      <div class="anchor-step-track" id="anchor-step-track" role="group" aria-label="周期分段定位进度">
+        {{range .Segments}}
+        <button
+          class="anchor-step"
+          type="button"
+          data-anchor-step="{{.Number}}"
+          data-revision-id="{{.RevisionID}}"
+          data-start-day="{{.StartDay}}"
+          data-end-day="{{.EndDay}}"
+          aria-label="第 {{.Number}} 段，{{.StartDay}} 到 {{.EndDay}} 日，{{.Title}}"
+        >
+          <span class="anchor-step-number">{{.Number}}</span>
+          <span class="anchor-step-range">{{.StartDay}}–{{.EndDay}}日</span>
+          <span class="anchor-step-name">{{.Title}}</span>
+        </button>
+        {{end}}
       </div>
-      {{end}}
+      <p class="anchor-step-hint" id="anchor-step-hint">每个周期只允许在其日期时限内定位一次，全部完成后自动合并为整月班表。</p>
+    </div>
+
+    <form id="anchor-form" class="anchor-form" novalidate>
       <div class="anchor-rail">
         <div class="anchor-stop" data-stop="date">
           <span class="anchor-node" aria-hidden="true"></span>
           <div class="anchor-field">
             <div class="field-label-row">
-              <label class="field-label" for="anchor-date-wheel">最近一次上班</label>
+              <label class="field-label" for="anchor-date-wheel">本段上班日期</label>
               <button class="date-today-button" id="anchor-today" type="button">回到今天</button>
             </div>
+            <p class="anchor-range-note" id="anchor-range-note"></p>
             <input id="anchor-date" name="anchor_date" type="hidden" value="{{.TodayDate}}">
             <div
               class="date-wheel-shell"
@@ -75,9 +89,6 @@
               required
             >
               <option value="">选择岗位</option>
-              {{range .PostOptions}}
-              <option value="{{.Post}}" data-post="{{.Post}}" data-label="{{.Label}}">{{.Post}}</option>
-              {{end}}
             </select>
             <div class="post-wheel-shell">
               <span class="post-wheel-selection" aria-hidden="true"></span>
@@ -87,27 +98,27 @@
                 role="listbox"
                 tabindex="0"
                 aria-label="当天岗位"
-                {{if .ConfusingPosts}}aria-describedby="confusing-posts-note"{{end}}
+                aria-describedby="confusing-posts-note"
               ></div>
             </div>
-            {{if .ConfusingPosts}}
-            <p class="confusing-posts-note" id="confusing-posts-note" role="note">
+            <p class="confusing-posts-note" id="confusing-posts-note" role="note" hidden>
               <span class="confusing-posts-copy">
-                {{range .ConfusingPosts}}<strong class="confusing-post">{{.}}</strong>{{end}}
+                <span data-confusing-posts></span>
                 <span>为混淆班次，不可选。</span>
               </span>
               <span class="confusing-posts-guidance">请选择其他岗位作为锚点。</span>
             </p>
-            {{end}}
           </div>
         </div>
-
       </div>
 
       <p class="form-error anchor-error" id="anchor-error" role="alert" hidden></p>
-      <button class="primary-button anchor-submit" id="anchor-submit" type="submit" disabled>
-        查看本月班表
-      </button>
+      <div class="anchor-nav-row">
+        <button class="quiet-button" id="anchor-prev" type="button" hidden>上一段</button>
+        <button class="primary-button anchor-submit" id="anchor-submit" type="submit" disabled>
+          查看本月班表
+        </button>
+      </div>
     </form>
     {{end}}
   </section>
@@ -135,6 +146,7 @@
     <div class="schedule-overview">
       <div class="schedule-anchor-copy">
         <p class="anchor-summary" id="anchor-summary"></p>
+        <ul class="segment-summary-list" id="segment-summary-list"></ul>
       </div>
       <div class="schedule-work-hours" aria-label="整月工时汇总">
         <div class="work-hours-total" aria-live="polite">
@@ -162,17 +174,6 @@
       <p class="schedule-check-note">
         请核对后使用；如有出入，请点“编辑”修改。
       </p>
-    </div>
-
-    <div class="cycle-conflicts" id="cycle-conflicts" role="status" hidden>
-      <div>
-        <strong id="cycle-conflicts-title"></strong>
-        <p id="cycle-conflicts-summary"></p>
-      </div>
-      <details id="cycle-conflicts-details">
-        <summary>查看冲突日期</summary>
-        <ul id="cycle-conflict-list"></ul>
-      </details>
     </div>
 
     <div class="calendar-shell" id="calendar-shell" aria-busy="true">
@@ -218,9 +219,7 @@
 
     <form class="export-form" id="export-form" method="post" action="/app/export">
       <input type="hidden" name="_csrf" value="{{.CSRFToken}}">
-      <input type="hidden" name="anchor_revision_id" id="export-anchor-revision">
-      <input type="hidden" name="anchor_date" id="export-anchor-date">
-      <input type="hidden" name="phase" id="export-phase">
+      <input type="hidden" name="anchors" id="export-anchors">
       <input type="hidden" name="edits" id="export-edits">
       <div class="export-actions">
         <button class="primary-button" id="copy-button" type="button">
@@ -243,4 +242,3 @@
   </section>
 </section>
 {{end}}
-

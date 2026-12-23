@@ -3,7 +3,7 @@
 - 文档类型：接口参考
 - 适用对象：维护者、集成人员与 agent
 - 状态：有效
-- 最后更新：2026-11-23
+- 最后更新：2026-12-23
 
 本文是值班考勤 MCP 服务的稳定契约，覆盖连接方式、三档权限、工具输入输出、错误语义、分页、幂等、文档资源和安全限制。
 面向首次配置的读者应先阅读[接入 MCP 使用指南](../guides/using-mcp.md)；由 agent 创建周期时再阅读[使用 agent 创建和追加周期](../guides/agent-cycle-creation.md)。
@@ -130,7 +130,8 @@ append-cycles:<group-id>:<batch-id>
 | `limit` | integer | 否 | 默认 `20`，最大 `100`。 |
 | `offset` | integer | 否 | 默认 `0`。 |
 
-每个条目包含 `group_id`、`primary_revision_id`、标题、时区、状态、成员数量、访问码版本、累计使用和最近使用时间。
+每个条目包含 `group_id`、标题、时区、状态、成员数量、`phase_count`、访问码版本、累计使用、累计生成、最近使用、创建和更新时间。
+`phase_count` 取代旧的 `primary_phase_count`；结果不再包含 `primary_revision_id`。
 返回结果不包含访问码明文。
 
 ### `attendance_get_cycle_group`
@@ -143,23 +144,48 @@ append-cycles:<group-id>:<batch-id>
 | --- | --- | --- | --- |
 | `group_id` | integer | 是 | 来自周期组列表的稳定周期组 ID。 |
 
-每个成员周期包含 `revision_id`、顺序、标题、时区、是否主周期和完整 `entries`。
+每个周期分段包含 `revision_id`、`sequence`、`title`、`timezone`、`start_day`、`end_day` 和完整 `entries`。
+结果不再包含 `is_primary` 或 `primary_revision_id`。
 
 ### `attendance_calculate_month`
 
-使用员工锚点计算当前自然月，并把同一相位应用到周期组内全部周期。
+按每个周期分段自己的员工锚点计算当前自然月，并按日期区间合并为整月考勤。
 
 输入：
 
 | 字段 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
 | `group_id` | integer | 是 | 周期组 ID。 |
-| `anchor_revision_id` | integer | 是 | 包含员工锚点的成员周期版本 ID。 |
-| `anchor_date` | string | 是 | 当前月内日期，格式为 `YYYY-MM-DD`。 |
-| `post` | string | 是 | 在该日期能唯一定位相位的岗位文本。 |
+| `anchors` | object[] | 是（或使用单段旧字段） | 每个周期分段一项，包含 `revision_id`、`anchor_date` 和 `post`。 |
+| `anchor_revision_id` | integer | 否 | 已废弃的单段兼容字段，仅用于只有一个分段的周期组。 |
+| `anchor_date` | string | 否 | 已废弃的单段兼容字段；当前月内日期，格式为 `YYYY-MM-DD`。 |
+| `post` | string | 否 | 已废弃的单段兼容字段；在该分段周期内能唯一定位相位的岗位文本。 |
 
-输出包含主周期结果 `days`、每个成员周期的 `cycles`，以及班次导出标签不一致的 `conflicts`。
-冲突不影响主周期结果。
+`anchors` 的每一项结构如下：
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `revision_id` | integer | 是 | 该锚点所属周期分段的 `revision_id`。 |
+| `anchor_date` | string | 是 | 当前月内日期，格式为 `YYYY-MM-DD`，必须落在该分段的 `start_day`–`end_day` 区间内。 |
+| `post` | string | 是 | 在该分段周期内能唯一定位相位的岗位文本。 |
+
+每个分段必须且只能提供一项锚点。日期超出该分段区间或当前月、岗位在分段内无法唯一定位、缺少或重复锚点都会失败。
+
+输出包含 `group_id`、`year`、`month`、`timezone`、合并后的整月 `days`，以及每个分段的 `segments`。
+每个分段包含 `revision_id`、`title`、`start_day`、`end_day`、`anchor_date`、`anchor_phase` 和该分段负责日期的 `days`。
+结果不再包含 `primary_revision_id`、`conflicts` 或顶层 `anchor_phase`。
+
+示例：
+
+```json
+{
+  "group_id": 42,
+  "anchors": [
+    {"revision_id": 101, "anchor_date": "2026-12-05", "post": "<post-a>"},
+    {"revision_id": 102, "anchor_date": "2026-12-12", "post": "<post-b>"}
+  ]
+}
+```
 
 ### `attendance_list_documents`
 
@@ -184,7 +210,7 @@ append-cycles:<group-id>:<batch-id>
 
 ### `attendance_preview_cycle_shares`
 
-在没有写入数据的情况下解析 1 到 32 条 Sloop 分享链接。
+在没有写入数据的情况下解析 1 到 5 条 Sloop 分享链接。
 
 输入：
 
@@ -203,7 +229,7 @@ append-cycles:<group-id>:<batch-id>
 
 ### `attendance_create_cycle_group`
 
-创建一个周期组和新访问码，并写入 1 到 32 个不可变周期。
+创建一个周期组和新访问码，并写入 1 到 5 个不可变周期。每个周期可分配月份内一段连续的日期区间；未指定时按 1–31 日均分。
 
 输入：
 
@@ -211,30 +237,50 @@ append-cycles:<group-id>:<batch-id>
 | --- | --- | --- | --- |
 | `title` | string | 是 | 管理员侧周期组名称，1 到 80 个字符。 |
 | `access_code` | string | 是 | 新访问码，4 到 64 个字符，且不能与其他周期组重复。 |
-| `cycles` | object[] | 是 | 每个对象含 `share`，可选 `export_labels` 和 `posts`。 |
-| `primary_index` | integer | 是 | 提交数组中的零基主周期下标。 |
+| `cycles` | object[] | 是 | 每个对象含 `share`，可选 `export_labels`、`posts`、`start_day` 和 `end_day`。 |
+| `primary_index` | integer | 否 | 已废弃并忽略；分段周期组没有主周期，仅为兼容旧客户端保留。 |
 | `idempotency_key` | string | 是 | 创建意图的稳定 key。 |
 
 `cycles` 中的 `export_labels` 和 `posts` 如果提供，必须与对应周期的班次项数量一致。
 所有周期必须使用同一 IANA 时区。
+`start_day`/`end_day` 是包含首尾的日号，必须在 1 到 31 之间、`start_day <= end_day`。创建时要么每个周期都提供日期区间，要么全部省略；全部省略时系统均分 1–31 日。只提供部分周期的日期区间会失败。
+各分段必须按数组顺序首尾相接覆盖 1 日至 31 日，且每个 `start_day` 不晚于 28 日。日期区间不满足该约束时返回 `INVALID_ARGUMENT`。
 
 成功结果中的 `group` 是完整周期组详情，`added` 是本次新增成员周期。
+`group.segments` 包含 `start_day`/`end_day`，不包含旧的 `primary_revision_id`。
 工具不会回显访问码。
+
+指定日期区间的创建示例：
+
+```json
+{
+  "title": "<cycle-group-title>",
+  "access_code": "<access-code>",
+  "cycles": [
+    {"share": "<sloop-share-1>", "start_day": 1, "end_day": 10},
+    {"share": "<sloop-share-2>", "start_day": 11, "end_day": 15},
+    {"share": "<sloop-share-3>", "start_day": 16, "end_day": 31}
+  ],
+  "idempotency_key": "create-cycle-group:<stable-intent-id>"
+}
+```
 
 ### `attendance_append_cycles`
 
-向现有周期组追加不可变周期，不修改已有成员。
+向现有周期组追加不可变周期，不修改已有成员的排班内容；尾部日期区间会重新均分，使所有分段仍连续覆盖 1 日至 31 日。
 
 输入：
 
 | 字段 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
 | `group_id` | integer | 是 | 目标周期组 ID。 |
-| `cycles` | object[] | 是 | 结构与创建工具相同。 |
-| `primary_sequence` | integer | 否 | 追加后的绝对零基主周期顺序；省略时保留当前主周期。 |
+| `cycles` | object[] | 是 | 结构与创建工具相同，但不接受 `start_day`/`end_day`；提供任一项会返回 `INVALID_ARGUMENT`。 |
+| `primary_sequence` | integer | 否 | 已废弃并忽略；分段周期组没有主周期，仅为兼容旧客户端保留。 |
 | `idempotency_key` | string | 是 | 追加意图的稳定 key。 |
 
-追加后周期组总数不能超过 32。
+追加后周期组总数不能超过 5。
+追加时系统尽量保留靠前的日期区间，并在原尾部分段和新增分段之间重新均分尾部区间；追加后总周期数仍须为 1 到 5。管理员可以在预览页继续拖动分割线调整日期区间。
+成功结果返回完整 `group` 和本次新增的 `added`。
 
 ## 完全权限工具
 
@@ -266,7 +312,7 @@ append-cycles:<group-id>:<batch-id>
 
 ### `attendance_delete_cycle`
 
-删除一个成员周期。周期组必须至少保留一个成员；删除主周期时会提升替代主周期。
+删除一个成员周期。周期组必须至少保留一个成员；被删除周期的日期区间由前一段接管，删除第一段时由后一段接管。
 
 输入：`group_id`、`revision_id`、`idempotency_key`。
 
@@ -316,7 +362,7 @@ append-cycles:<group-id>:<batch-id>
 
 | 错误码 | 含义 | 建议处理 |
 | --- | --- | --- |
-| `INVALID_ARGUMENT` | 参数格式、范围或业务前置校验失败。 | 按消息修正参数后使用同一个幂等 key 重试同一意图。 |
+| `INVALID_ARGUMENT` | 参数格式、日期分段、锚点或业务前置校验失败。 | 按消息修正参数后使用同一个幂等 key 重试同一意图。 |
 | `NOT_FOUND` | 周期组、成员周期、文档或配置不存在。 | 重新列出资源确认 ID 或路径。 |
 | `CONFLICT` | 访问码重复、最后一个周期不可删除、幂等冲突或请求仍在执行。 | 读取当前状态；不同参数不要复用原 key。 |
 | `FAILED_PRECONDITION` | 当前配置不满足操作条件。 | 先完成管理员页面或依赖操作。 |
@@ -368,5 +414,5 @@ docker compose start c2w
 
 - [接入 MCP 使用指南](../guides/using-mcp.md)
 - [使用 agent 创建和追加周期](../guides/agent-cycle-creation.md)
-- [并行周期组](../architecture/parallel-schedule-groups.md)
+- [按月分段的周期组](../architecture/parallel-schedule-groups.md)
 - [首次使用值班考勤](../guides/getting-started.md)

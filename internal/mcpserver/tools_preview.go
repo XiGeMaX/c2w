@@ -19,7 +19,7 @@ func (s *Service) previewCycleShares(
 	if len(input.Shares) == 0 || len(input.Shares) > maximumCycleGroupMembers {
 		return nil, previewCycleSharesOutput{}, toolError(
 			"INVALID_ARGUMENT",
-			"shares must contain between 1 and 32 items",
+			"shares must contain between 1 and 5 items",
 		)
 	}
 

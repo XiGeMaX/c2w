@@ -3,7 +3,7 @@
 - 文档类型：操作指南
 - 适用对象：管理员、MCP 客户端用户与协助操作的 agent
 - 状态：有效
-- 最后更新：2026-11-23
+- 最后更新：2026-12-23
 
 本指南带你从管理员设置启用 MCP、生成一次性 token、连接 Codex 或其他 MCP 客户端，并安全执行读操作、周期创建和完全权限管理。
 完整工具契约见[值班考勤 MCP 参考](../reference/mcp.md)。
@@ -139,9 +139,9 @@ bearer_token_env_var = "C2W_MCP_TOKEN"
 
 常见调用顺序：
 
-1. `attendance_list_cycle_groups` 找到 `group_id` 和主周期 ID。
-2. `attendance_get_cycle_group` 查看不可变成员周期。
-3. `attendance_calculate_month` 使用员工锚点计算当前月。
+1. `attendance_list_cycle_groups` 找到 `group_id`、成员数量和 `phase_count`。
+2. `attendance_get_cycle_group` 查看各分段的 `revision_id`、`start_day`/`end_day` 日期区间和不可变成员周期。
+3. `attendance_calculate_month` 用 `anchors` 数组为每个分段提交一项员工锚点，合并计算当前月。
 4. `attendance_read_document` 或文档资源读取操作规范。
 
 提醒 agent 不要在输出中公开真实访问码、个人考勤或内部审计细节。
@@ -150,6 +150,9 @@ bearer_token_env_var = "C2W_MCP_TOKEN"
 
 只允许创建周期组和追加不可变周期。
 推荐先调用 `attendance_preview_cycle_shares` 检查分享数据，再执行写入。
+
+创建周期组时可为每个周期提供 `start_day`/`end_day` 来指定连续日期分段；全部省略时系统均分 1–31 日。追加周期不接受新周期自带日期区间，尾部区间会自动重新均分。
+周期组不再有主周期，`primary_index` 和 `primary_sequence` 仅为旧客户端兼容而接受并被忽略。
 
 创建与追加的完整规则见[使用 agent 创建和追加周期](agent-cycle-creation.md)。
 每次写入使用稳定 `idempotency_key`；网络超时后使用相同参数和相同 key 重试。
@@ -217,5 +220,5 @@ docker compose logs --tail=100 c2w
 
 - [值班考勤 MCP 参考](../reference/mcp.md)
 - [使用 agent 创建和追加周期](agent-cycle-creation.md)
-- [并行周期组](../architecture/parallel-schedule-groups.md)
+- [按月分段的周期组](../architecture/parallel-schedule-groups.md)
 - [首次使用值班考勤](getting-started.md)

@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/zhenbo/duty-attendance/internal/auth"
@@ -215,7 +216,7 @@ func TestMCPPermissionTiersExposeExpectedToolsAndDocs(t *testing.T) {
 		"path": "guides/agent-cycle-creation.md",
 	})
 	document := structuredObject(t, result)
-	if !strings.Contains(asString(document["content"]), "primary_index") {
+	if !strings.Contains(asString(document["content"]), "start_day") {
 		t.Fatal("attendance_read_document did not return cycle creation guidance")
 	}
 	_ = basic.Close()
@@ -283,6 +284,38 @@ func TestMCPPermissionTiersExposeExpectedToolsAndDocs(t *testing.T) {
 	}
 	if len(timeline.Segments) != 2 {
 		t.Fatalf("idempotent append produced %d segments, want 2", len(timeline.Segments))
+	}
+	location, err := time.LoadLocation("Asia/Shanghai")
+	if err != nil {
+		t.Fatalf("time.LoadLocation() error = %v", err)
+	}
+	now := time.Now().In(location)
+	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, location)
+	calculateResult := callToolSuccess(
+		t,
+		ctx,
+		advanced,
+		"attendance_calculate_month",
+		map[string]any{
+			"group_id": groupID,
+			"anchors": []any{
+				map[string]any{
+					"revision_id": timeline.Segments[0].RevisionID,
+					"anchor_date": monthStart.AddDate(0, 0, 4).Format(time.DateOnly),
+					"post":        "北闸",
+				},
+				map[string]any{
+					"revision_id": timeline.Segments[1].RevisionID,
+					"anchor_date": monthStart.AddDate(0, 0, 19).Format(time.DateOnly),
+					"post":        "北闸",
+				},
+			},
+		},
+	)
+	calculated := structuredObject(t, calculateResult)
+	if len(asObjectSlice(calculated["segments"])) != 2 ||
+		len(asObjectSlice(calculated["days"])) < 28 {
+		t.Fatalf("calculated month = %#v", calculated)
 	}
 	_ = advanced.Close()
 
@@ -498,6 +531,11 @@ func structuredObject(t *testing.T, result *mcp.CallToolResult) map[string]any {
 func asString(value any) string {
 	text, _ := value.(string)
 	return text
+}
+
+func asObjectSlice(value any) []any {
+	items, _ := value.([]any)
+	return items
 }
 
 func readTestResponse(t *testing.T, response *http.Response) string {

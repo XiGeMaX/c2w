@@ -194,29 +194,42 @@
     if (!copied) throw new Error("clipboard unavailable");
   }
 
-  function readStoredAnchor(key, groupId) {
+  function readStoredAnchors(key, groupId, segments) {
     try {
       const raw = window.localStorage.getItem(key);
       if (!raw) return null;
       const value = JSON.parse(raw);
       if (
-        value?.version !== 1 ||
+        value?.version !== 3 ||
         Number(value.groupId) !== Number(groupId) ||
-        !Number(value.revisionId) ||
-        typeof value.anchorDate !== "string" ||
-        typeof value.post !== "string" ||
-        Number.isNaN(Number(value.phase))
+        !Array.isArray(value.anchors)
       ) {
         window.localStorage.removeItem(key);
         return null;
       }
-      return value;
+      return segments.map((segment) => {
+        const anchor = value.anchors.find(
+          (item) => item && Number(item.revisionId) === Number(segment.revisionId),
+        );
+        if (
+          !anchor ||
+          typeof anchor.anchorDate !== "string" ||
+          typeof anchor.post !== "string"
+        ) {
+          return null;
+        }
+        return {
+          revisionId: Number(segment.revisionId),
+          anchorDate: anchor.anchorDate,
+          post: anchor.post,
+        };
+      });
     } catch {
       return null;
     }
   }
 
-  function saveAnchor(key, value) {
+  function saveStoredAnchors(key, value) {
     try {
       window.localStorage.setItem(key, JSON.stringify(value));
     } catch {
@@ -224,7 +237,7 @@
     }
   }
 
-  function removeAnchor(key) {
+  function removeStoredAnchors(key) {
     try {
       window.localStorage.removeItem(key);
     } catch {
@@ -258,7 +271,8 @@
     }
 
     const preferenceKey = `dutyAttendanceLogoutPreferenceV1:${groupId}`;
-    const anchorKey = `dutyAttendanceAnchorV2:${groupId}`;
+    const anchorKey = `dutyAttendanceAnchorV3:${groupId}`;
+    const legacyAnchorKey = `dutyAttendanceAnchorV2:${groupId}`;
     const editPrefix = `dutyAttendanceEditsV1:${groupId}:`;
     let lastLogoutTrigger = null;
     let submittingLogout = false;
@@ -294,6 +308,7 @@
     function clearGroupRecords() {
       try {
         window.localStorage.removeItem(anchorKey);
+        window.localStorage.removeItem(legacyAnchorKey);
         const editKeys = [];
         for (let index = 0; index < window.localStorage.length; index += 1) {
           const key = window.localStorage.key(index);
@@ -365,7 +380,7 @@
     });
   }
 
-  async function preview(anchor) {
+  async function preview(anchors) {
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(), 15000);
     try {
@@ -377,9 +392,11 @@
           "X-CSRF-Token": csrf,
         },
         body: JSON.stringify({
-          revisionId: Number(anchor.revisionId),
-          anchorDate: anchor.anchorDate,
-          post: anchor.post,
+          anchors: anchors.map((anchor) => ({
+            revisionId: Number(anchor.revisionId),
+            anchorDate: anchor.anchorDate,
+            post: anchor.post,
+          })),
         }),
         signal: controller.signal,
       });
@@ -407,13 +424,11 @@
     if (!app || app.dataset.hasSchedule !== "true") return;
 
     const groupId = Number(app.dataset.group);
-    const key = `dutyAttendanceAnchorV2:${groupId}`;
-    const revisionId = Number(app.dataset.revision);
+    const key = `dutyAttendanceAnchorV3:${groupId}`;
     const monthTitle = app.dataset.monthTitle || "";
     const anchorPanel = document.getElementById("anchor-panel");
     const schedulePanel = document.getElementById("schedule-panel");
     const anchorForm = document.getElementById("anchor-form");
-    const cycleSelect = document.getElementById("anchor-cycle");
     const dateInput = document.getElementById("anchor-date");
     const dateWheel = document.getElementById("anchor-date-wheel");
     const todayButton = document.getElementById("anchor-today");
@@ -439,23 +454,30 @@
     const shiftPickerTitle = document.getElementById("calendar-shift-picker-title");
     const shiftOptions = shiftPicker?.querySelectorAll("[data-edit-label]") || [];
     const exportForm = document.getElementById("export-form");
-    const exportAnchorRevision = document.getElementById("export-anchor-revision");
-    const exportDate = document.getElementById("export-anchor-date");
-    const exportPhase = document.getElementById("export-phase");
+    const exportAnchors = document.getElementById("export-anchors");
     const exportEdits = document.getElementById("export-edits");
     const copyButton = document.getElementById("copy-button");
     const exportButton = document.getElementById("export-button");
     const scheduleTitle = document.getElementById("schedule-title");
-    const cycleConflicts = document.getElementById("cycle-conflicts");
-    const cycleConflictsTitle = document.getElementById("cycle-conflicts-title");
-    const cycleConflictsSummary = document.getElementById("cycle-conflicts-summary");
-    const cycleConflictsDetails = document.getElementById("cycle-conflicts-details");
-    const cycleConflictList = document.getElementById("cycle-conflict-list");
+    const anchorStepCurrent = document.getElementById("anchor-step-current");
+    const anchorStepTotal = document.getElementById("anchor-step-total");
+    const anchorStepTitle = document.getElementById("anchor-step-title");
+    const anchorStepTrack = document.getElementById("anchor-step-track");
+    const anchorStepHint = document.getElementById("anchor-step-hint");
+    const anchorRangeNote = document.getElementById("anchor-range-note");
+    const anchorPrevButton = document.getElementById("anchor-prev");
+    const confusingPostsNote = document.getElementById("confusing-posts-note");
+    const confusingPostsList = document.querySelector("[data-confusing-posts]");
+    const segmentSummaryList = document.getElementById("segment-summary-list");
+    const segmentsData = parseSegmentData(app.dataset.segments);
+    let currentAnchors = [];
     let currentAttendance = null;
     let currentEditStorageKey = "";
     let editSnapshot = null;
     let selectedEditDay = 0;
     let isEditingSchedule = false;
+    let anchors = segmentsData.map(() => null);
+    let activeSegmentIndex = 0;
 
     if (
       !anchorPanel ||
@@ -485,20 +507,58 @@
       !shiftPicker ||
       !shiftPickerTitle ||
       !exportForm ||
-      !exportAnchorRevision ||
-      !exportDate ||
-      !exportPhase ||
+      !exportAnchors ||
       !exportEdits ||
       !copyButton ||
       !exportButton ||
       !scheduleTitle ||
-      !cycleConflicts ||
-      !cycleConflictsTitle ||
-      !cycleConflictsSummary ||
-      !cycleConflictsDetails ||
-      !cycleConflictList
+      !anchorStepCurrent ||
+      !anchorStepTotal ||
+      !anchorStepTitle ||
+      !anchorStepTrack ||
+      !anchorStepHint ||
+      !anchorRangeNote ||
+      !anchorPrevButton ||
+      !confusingPostsNote ||
+      !confusingPostsList ||
+      !segmentSummaryList ||
+      segmentsData.length === 0
     ) {
       return;
+    }
+
+    function parseSegmentData(raw) {
+      try {
+        const parsed = JSON.parse(raw || "[]");
+        if (!Array.isArray(parsed)) return [];
+        return parsed
+          .map((segment, index) => ({
+            number: Number(segment?.number) || index + 1,
+            revisionId: Number(segment?.revisionId),
+            title: typeof segment?.title === "string" ? segment.title : "",
+            startDay: Number(segment?.startDay),
+            endDay: Number(segment?.endDay),
+            posts: Array.isArray(segment?.posts)
+              ? segment.posts
+                  .filter((post) => post && typeof post.post === "string")
+                  .map((post) => ({
+                    post: post.post,
+                    label: typeof post.label === "string" ? post.label : "",
+                  }))
+              : [],
+            confusingPosts: Array.isArray(segment?.confusingPosts)
+              ? segment.confusingPosts.filter((post) => typeof post === "string")
+              : [],
+          }))
+          .filter(
+            (segment) =>
+              segment.revisionId > 0 &&
+              segment.startDay >= 1 &&
+              segment.endDay >= segment.startDay,
+          );
+      } catch {
+        return [];
+      }
     }
 
     const copyHoursPreferenceKey = "dutyAttendanceCopyHoursV1";
@@ -553,6 +613,15 @@
           postSelect.dataset.confirmed === "true",
       );
       submitButton.disabled = !(hasDate && hasPost);
+      if (!submitButton.classList.contains("is-busy")) {
+        const pendingOtherSegments = anchors.filter(
+          (anchor, index) => index !== activeSegmentIndex && !anchor,
+        ).length;
+        submitButton.textContent =
+          pendingOtherSegments === 0
+            ? "生成整月班表"
+            : "保存并继续";
+      }
 
       anchorForm
         .querySelector('[data-stop="date"]')
@@ -689,6 +758,28 @@
     const monthDayCount = monthEnd.getUTCDate();
     let selectedDate = parseDateValue(dateInput.value) || todayDate;
 
+    function activeSegment() {
+      return segmentsData[activeSegmentIndex] || segmentsData[0];
+    }
+
+    function activeDayRange() {
+      const segment = activeSegment();
+      const startDay = Math.max(1, Math.min(segment.startDay, monthDayCount));
+      const endDay = Math.max(
+        startDay,
+        Math.min(segment.endDay, monthDayCount),
+      );
+      return { startDay, endDay };
+    }
+
+    function rangeStartDate() {
+      return addDays(monthStart, activeDayRange().startDay - 1);
+    }
+
+    function rangeEndDate() {
+      return addDays(monthStart, activeDayRange().endDay - 1);
+    }
+
     function isInCurrentMonth(date) {
       return (
         date &&
@@ -697,9 +788,17 @@
       );
     }
 
-    function clampToCurrentMonth(date) {
-      if (date.getTime() < monthStart.getTime()) return monthStart;
-      if (date.getTime() > monthEnd.getTime()) return monthEnd;
+    function dateInSegment(date, segment) {
+      if (!isInCurrentMonth(date) || !segment) return false;
+      const day = date.getUTCDate();
+      return day >= segment.startDay && day <= segment.endDay;
+    }
+
+    function clampToActiveRange(date) {
+      const start = rangeStartDate();
+      const end = rangeEndDate();
+      if (date.getTime() < start.getTime()) return start;
+      if (date.getTime() > end.getTime()) return end;
       return date;
     }
 
@@ -734,7 +833,9 @@
         `${todayDate.getUTCFullYear()}年${todayDate.getUTCMonth() + 1}月上班日期`,
       );
 
-      for (let index = 0; index < monthDayCount; index += 1) {
+      const { startDay, endDay } = activeDayRange();
+      for (let day = startDay; day <= endDay; day += 1) {
+        const index = day - 1;
         const date = addDays(monthStart, index);
         const value = formatDateValue(date);
         const labels = dateLabel(date, todayDate);
@@ -761,9 +862,8 @@
     }
 
     function scrollDateWheelToSelection(behavior = "auto") {
-      const index = Math.round(
-        (selectedDate.getTime() - monthStart.getTime()) / civilDay,
-      );
+      const { startDay } = activeDayRange();
+      const index = Math.max(0, selectedDate.getUTCDate() - startDay);
       const top = index * wheelItemHeight;
       if (behavior === "smooth" && !reduceMotion) {
         dateWheel.scrollTo({ top, behavior: "smooth" });
@@ -774,20 +874,22 @@
 
     function setWheelDate(date, behavior = "auto") {
       if (!(date instanceof Date) || Number.isNaN(date.getTime())) return;
-      selectedDate = clampToCurrentMonth(date);
+      selectedDate = clampToActiveRange(date);
       syncDateWheelSelection();
       scrollDateWheelToSelection(behavior);
     }
 
     dateWheel.addEventListener("scroll", () => {
+      const { startDay, endDay } = activeDayRange();
+      const count = endDay - startDay + 1;
       const index = Math.max(
         0,
         Math.min(
-          monthDayCount - 1,
+          count - 1,
           Math.round(dateWheel.scrollTop / wheelItemHeight),
         ),
       );
-      const nextDate = addDays(monthStart, index);
+      const nextDate = addDays(monthStart, startDay - 1 + index);
       if (formatDateValue(nextDate) !== formatDateValue(selectedDate)) {
         selectedDate = nextDate;
         syncDateWheelSelection();
@@ -838,7 +940,7 @@
           event.preventDefault();
           return;
         case "End":
-          setWheelDate(monthEnd);
+          setWheelDate(rangeEndDate());
           event.preventDefault();
           return;
         default:
@@ -852,29 +954,52 @@
     if (!isInCurrentMonth(selectedDate)) selectedDate = todayDate;
     renderDateWheel();
     scrollDateWheelToSelection();
-    cycleSelect?.addEventListener("change", () => {
-      const selectedRevision = Number(cycleSelect.value);
-      if (!selectedRevision) return;
-      window.location.assign(`/app?cycle=${selectedRevision}`);
-    });
 
-    const postItems = Array.from(postSelect.options)
-      .filter((option) => option.value && option.dataset.post)
-      .map((option) => ({
-        value: option.value,
-        post: option.dataset.post,
-        label: option.dataset.label || "",
-      }));
-    const postLoopCount = postItems.length <= 1 ? 1 : 9;
-    const postCenterLoop = Math.floor(postLoopCount / 2);
-    let selectedPostIndex = Math.max(
-      0,
-      postItems.findIndex((item) => item.value === postSelect.value),
-    );
+    let postItems = [];
+    let postLoopCount = 1;
+    let postCenterLoop = 0;
+    let selectedPostIndex = 0;
     let postConfirmed = false;
     let postWheelTimer = 0;
     let ignorePostScrollUntil = 0;
     let lastCenteredPostPosition = -1;
+
+    function loadSegmentPosts(segment) {
+      postItems = segment.posts.map((item) => ({
+        value: item.post,
+        post: item.post,
+        label: item.label || "",
+      }));
+      postLoopCount = postItems.length <= 1 ? 1 : 9;
+      postCenterLoop = Math.floor(postLoopCount / 2);
+      selectedPostIndex = 0;
+      postConfirmed = false;
+      lastCenteredPostPosition = -1;
+      postSelect.dataset.confirmed = "false";
+      const placeholder = document.createElement("option");
+      placeholder.value = "";
+      placeholder.textContent = "选择岗位";
+      postSelect.replaceChildren(placeholder);
+      for (const item of postItems) {
+        const option = document.createElement("option");
+        option.value = item.value;
+        option.dataset.post = item.post;
+        option.dataset.label = item.label;
+        option.textContent = item.post;
+        postSelect.append(option);
+      }
+      postSelect.value = "";
+      ignorePostScrollUntil = performance.now() + 50;
+      postWheel.replaceChildren();
+      if (postItems.length > 0) {
+        renderPostWheel();
+        scrollPostWheelTo(0);
+        syncPostWheelSelection();
+      } else {
+        postWheel.removeAttribute("aria-activedescendant");
+        updateAnchorState();
+      }
+    }
 
     function wrappedPostIndex(index) {
       return ((index % postItems.length) + postItems.length) % postItems.length;
@@ -1066,11 +1191,6 @@
       }
     }
 
-    renderPostWheel();
-    ignorePostScrollUntil = performance.now() + 50;
-    scrollPostWheelTo(selectedPostIndex);
-    syncPostWheelSelection();
-
     function normalizedEditLabel(value) {
       switch (value) {
         case "24班":
@@ -1139,21 +1259,29 @@
       exportEdits.value = data ? JSON.stringify(attendanceLabels(data)) : "";
     }
 
-    function editStorageKey(data, anchor) {
-      if (!data?.year || !data?.month || !data?.phase && data?.phase !== 0) {
+    function anchorSignature(anchors) {
+      return anchors
+        .map(
+          (anchor) =>
+            `${anchor.revisionId}:${anchor.anchorDate}:${anchor.post}`,
+        )
+        .join("|");
+    }
+
+    function editStorageKey(data, anchors) {
+      if (!data?.year || !data?.month) {
         return "";
       }
       return [
         "dutyAttendanceEditsV1",
         groupId,
         `${data.year}-${String(data.month).padStart(2, "0")}`,
-        `phase-${data.phase}`,
-        anchor.anchorDate,
+        `anchors-${anchorSignature(anchors)}`,
       ].join(":");
     }
 
-    function loadStoredEdits(data, anchor) {
-      const storageKey = editStorageKey(data, anchor);
+    function loadStoredEdits(data, anchors) {
+      const storageKey = editStorageKey(data, anchors);
       if (!storageKey) return;
       currentEditStorageKey = storageKey;
 
@@ -1202,11 +1330,6 @@
       const shift = label || "休息";
       const postNote = post ? `，岗位备注${post}` : "";
       return `${monthTitle}${day}日，${shift}${postNote}`;
-    }
-
-    function formatAnchorSummary(anchorDate, post) {
-      const [, month, day] = anchorDate.split("-").map(Number);
-      return `${month}月${day}日 · ${post}`;
     }
 
     function appendCalendarRows(cells) {
@@ -1478,18 +1601,147 @@
       announce(`${currentAttendance.month}月${item.day}日已改为${normalized || "休息"}`);
     }
 
-    function renderAnchorData(anchor, data) {
+    function persistAnchors() {
+      saveStoredAnchors(key, {
+        version: 3,
+        groupId,
+        anchors: anchors.map((anchor) =>
+          anchor
+            ? {
+                revisionId: Number(anchor.revisionId),
+                anchorDate: anchor.anchorDate,
+                post: anchor.post,
+              }
+            : null,
+        ),
+      });
+    }
+
+    function anchorMatchesSegment(anchor, segment) {
+      if (!anchor || Number(anchor.revisionId) !== segment.revisionId) {
+        return false;
+      }
+      const date = parseDateValue(anchor.anchorDate);
+      if (!date || !dateInSegment(date, segment)) return false;
+      return segment.posts.some((item) => item.post === anchor.post);
+    }
+
+    function segmentDisplayRange(segment) {
+      const startDay = Math.max(1, Math.min(segment.startDay, monthDayCount));
+      const endDay = Math.max(startDay, Math.min(segment.endDay, monthDayCount));
+      return { startDay, endDay };
+    }
+
+    function monthDayFromDate(value) {
+      const [, month, day] = String(value || "").split("-").map(Number);
+      if (!month || !day) return value || "";
+      return `${month}月${day}日`;
+    }
+
+    function renderSegmentSummary(data) {
+      segmentSummaryList.replaceChildren();
+      for (const segment of data.segments || []) {
+        const range = segmentDisplayRange(segment);
+        const item = document.createElement("li");
+        const rangeLabel = document.createElement("span");
+        rangeLabel.className = "segment-summary-range";
+        rangeLabel.textContent = `${range.startDay}–${range.endDay}日`;
+        const title = document.createElement("strong");
+        title.className = "segment-summary-title";
+        title.textContent = segment.title || "";
+        const anchorLabel = document.createElement("span");
+        anchorLabel.className = "segment-summary-anchor";
+        anchorLabel.textContent = `${monthDayFromDate(segment.anchorDate)} · ${segment.post || ""}`;
+        item.append(rangeLabel, title, anchorLabel);
+        segmentSummaryList.append(item);
+      }
+    }
+
+    function renderStepUI() {
+      const segment = activeSegment();
+      const { startDay, endDay } = segmentDisplayRange(segment);
+      anchorStepCurrent.textContent = String(activeSegmentIndex + 1);
+      anchorStepTotal.textContent = String(segmentsData.length);
+      anchorStepTitle.textContent = `${startDay}–${endDay}日 · ${segment.title}`;
+      anchorRangeNote.textContent = `只能在 ${startDay}–${endDay} 日内选择本段日期`;
+      anchorStepTrack.querySelectorAll("[data-anchor-step]").forEach((button) => {
+        const index = Number(button.dataset.anchorStep) - 1;
+        const done = Boolean(anchors[index]);
+        button.classList.toggle("is-current", index === activeSegmentIndex);
+        button.classList.toggle("is-done", done);
+        button.setAttribute(
+          "aria-current",
+          index === activeSegmentIndex ? "step" : "false",
+        );
+        button.setAttribute("aria-pressed", String(index === activeSegmentIndex));
+      });
+      const completed = anchors.filter(Boolean).length;
+      anchorStepHint.textContent =
+        completed === segmentsData.length
+          ? "全部分段已定位，点击“生成整月班表”合并这个月。"
+          : `已完成 ${completed} / ${segmentsData.length} 段，每个周期只允许在其日期时限内定位一次。`;
+      anchorPrevButton.hidden =
+        segmentsData.length <= 1 || activeSegmentIndex === 0;
+    }
+
+    function renderStep() {
+      const segment = activeSegment();
+      const existing = anchors[activeSegmentIndex];
+      loadSegmentPosts(segment);
+
+      const confusing = segment.confusingPosts || [];
+      confusingPostsList.textContent = confusing.join("、");
+      confusingPostsNote.hidden = confusing.length === 0;
+
+      let chosen = existing ? parseDateValue(existing.anchorDate) : null;
+      if (!chosen || !dateInSegment(chosen, segment)) {
+        chosen = dateInSegment(todayDate, segment) ? todayDate : null;
+        if (!chosen) {
+          chosen =
+            todayDate.getTime() < rangeStartDate().getTime()
+              ? rangeStartDate()
+              : rangeEndDate();
+        }
+      }
+      selectedDate = clampToActiveRange(chosen);
+      renderDateWheel();
+      scrollDateWheelToSelection();
+      if (
+        existing &&
+        postItems.some((item) => item.value === existing.post)
+      ) {
+        setPostWheelValue(existing.post);
+      } else {
+        resetPostWheel();
+      }
+      renderStepUI();
+      updateAnchorState();
+    }
+
+    function goToSegment(index) {
+      if (index < 0 || index >= segmentsData.length) return;
+      setError(anchorError, "");
+      activeSegmentIndex = index;
+      renderStep();
+      dateWheel.focus({ preventScroll: true });
+    }
+
+    function renderAnchorData(anchorList, data) {
       currentAttendance = data;
-      loadStoredEdits(data, anchor);
+      currentAnchors = anchorList;
+      loadStoredEdits(data, anchorList);
       syncAttendanceCopy(data);
       syncWorkHours(data);
-      renderConflicts(data);
-      const summary = formatAnchorSummary(anchor.anchorDate, anchor.post);
-      anchorSummary.textContent = summary;
-      anchorSummary.title = summary;
-      exportAnchorRevision.value = String(anchor.revisionId);
-      exportDate.value = anchor.anchorDate;
-      exportPhase.value = String(data.phase);
+      renderSegmentSummary(data);
+      anchorSummary.textContent = `${(data.segments || anchorList).length} 个周期分段已合并为整月考勤`;
+      anchorSummary.title = anchorSummary.textContent;
+      exportAnchors.value = JSON.stringify(
+        anchorList.map((anchor) => ({
+          revisionId: Number(anchor.revisionId),
+          anchorDate: anchor.anchorDate,
+          post: anchor.post,
+        })),
+      );
       renderCalendar(data);
       syncExportEdits(data);
       setEditActionState(false);
@@ -1497,40 +1749,7 @@
       announce("本月班表已生成");
     }
 
-    function renderConflicts(data) {
-      const conflicts = Array.isArray(data.conflicts) ? data.conflicts : [];
-      cycleConflictList.replaceChildren();
-      if (conflicts.length === 0) {
-        cycleConflicts.hidden = true;
-        return;
-      }
-
-      const primary = (data.cycles || []).find((cycle) => cycle.isPrimary);
-      const primaryTitle = primary?.title || "主周期";
-      cycleConflictsTitle.textContent = `检测到 ${conflicts.length} 天存在周期冲突`;
-      cycleConflictsSummary.textContent = `Excel 已按主周期「${primaryTitle}」导出，其他周期仅参与差异提示。`;
-      cycleConflicts.hidden = false;
-
-      for (const conflict of conflicts) {
-        const item = document.createElement("li");
-        const heading = document.createElement("strong");
-        heading.textContent = `${data.month}月${conflict.day}日`;
-        item.append(heading);
-
-        const values = document.createElement("span");
-        values.textContent = conflict.values
-          .map(
-            (value) =>
-              `${value.title}${value.isPrimary ? "（主）" : ""}：${value.label || "休息"}`,
-          )
-          .join(" · ");
-        item.append(values);
-        cycleConflictList.append(item);
-      }
-      animateIn(cycleConflicts, { distance: 8, scale: 1, duration: 320 });
-    }
-
-    async function displayAnchor(anchor, preparedData) {
+    async function displayAnchors(anchorList, preparedData) {
       setError(scheduleError, "");
       if (!preparedData) {
         calendarShell.setAttribute("aria-busy", "true");
@@ -1539,8 +1758,8 @@
       showSchedulePanel();
 
       try {
-        const data = preparedData || await preview(anchor);
-        renderAnchorData(anchor, data);
+        const data = preparedData || await preview(anchorList);
+        renderAnchorData(anchorList, data);
       } catch (error) {
         calendarShell.setAttribute("aria-busy", "false");
         if (error.status === 401) {
@@ -1548,7 +1767,7 @@
           return;
         }
         if (error.status === 409) {
-          removeAnchor(key);
+          removeStoredAnchors(key);
           showAnchorPanel();
           setError(anchorError, "班表已更新，请重新定位");
           return;
@@ -1571,41 +1790,71 @@
         postSelect.focus({ preventScroll: true });
       }
     });
+    anchorPrevButton.addEventListener("click", () => {
+      goToSegment(activeSegmentIndex - 1);
+    });
+    anchorStepTrack.addEventListener("click", (event) => {
+      const button = event.target.closest("[data-anchor-step]");
+      if (!button) return;
+      goToSegment(Number(button.dataset.anchorStep) - 1);
+    });
     anchorForm.addEventListener("submit", async (event) => {
       event.preventDefault();
       setError(anchorError, "");
 
-      const anchor = {
-        version: 1,
-        groupId,
-        revisionId,
-        anchorDate: dateInput.value,
-        post: selectedPost(),
-      };
-
-      if (!anchor.anchorDate || !anchor.post) {
+      const segment = activeSegment();
+      const anchorDate = dateInput.value;
+      const post = selectedPost();
+      if (!anchorDate || !post || postSelect.dataset.confirmed !== "true") {
         setError(anchorError, "请选择上班日期和岗位");
         return;
       }
+      const chosenDate = parseDateValue(anchorDate);
+      if (!dateInSegment(chosenDate, segment)) {
+        setError(anchorError, "定位日期必须在管理员设置的周期时限内");
+        return;
+      }
 
+      anchors[activeSegmentIndex] = {
+        revisionId: segment.revisionId,
+        anchorDate,
+        post,
+      };
+      persistAnchors();
+
+      const missingIndex = anchors.findIndex((anchor) => !anchor);
+      if (missingIndex >= 0) {
+        const completedNumber = activeSegmentIndex + 1;
+        goToSegment(missingIndex);
+        announce(`第 ${completedNumber} 段已定位，请继续下一段`);
+        return;
+      }
+
+      const anchorList = anchors.map((anchor) => ({
+        revisionId: Number(anchor.revisionId),
+        anchorDate: anchor.anchorDate,
+        post: anchor.post,
+      }));
       submitButton.disabled = true;
       submitButton.classList.add("is-busy");
       submitButton.setAttribute("aria-busy", "true");
-      const buttonLabel = submitButton.textContent;
       submitButton.textContent = "正在生成本月班表";
       try {
-        const data = await preview(anchor);
-        anchor.phase = data.phase;
-        saveAnchor(key, anchor);
+        const data = await preview(anchorList);
         vibrate();
-        await displayAnchor(anchor, data);
+        saveStoredAnchors(key, {
+          version: 3,
+          groupId,
+          anchors: anchorList,
+        });
+        await displayAnchors(anchorList, data);
       } catch (error) {
         if (error.status === 401) {
           window.location.assign("/access?notice=session_ended");
           return;
         }
         if (error.status === 409) {
-          removeAnchor(key);
+          removeStoredAnchors(key);
           setError(anchorError, "班表已更新，请重新定位");
           return;
         }
@@ -1613,7 +1862,6 @@
       } finally {
         submitButton.classList.remove("is-busy");
         submitButton.removeAttribute("aria-busy");
-        submitButton.textContent = buttonLabel;
         updateAnchorState();
       }
     });
@@ -1663,10 +1911,11 @@
 
     reanchorButton.addEventListener("click", () => {
       removeCurrentEdits();
-      removeAnchor(key);
+      removeStoredAnchors(key);
+      anchors = segmentsData.map(() => null);
+      activeSegmentIndex = 0;
+      renderStep();
       showAnchorPanel();
-      setWheelDate(todayDate);
-      resetPostWheel();
       announce("可以重新定位");
     });
 
@@ -1714,25 +1963,25 @@
       }, 1400);
     });
 
-    const stored = readStoredAnchor(key, groupId);
-    if (stored) {
-      const storedDate = parseDateValue(stored.anchorDate);
-      if (isInCurrentMonth(storedDate)) {
-        if (Number(stored.revisionId) === revisionId) {
-          const option = Array.from(postSelect.options).find(
-            (item) => item.dataset.post === stored.post,
-          );
-          if (option) {
-            setWheelDate(storedDate);
-            setPostWheelValue(option.value);
-          }
-        }
-        displayAnchor(stored);
+    const storedAnchors = readStoredAnchors(key, groupId, segmentsData);
+    if (storedAnchors) {
+      anchors = storedAnchors.map((anchor, index) =>
+        anchor && anchorMatchesSegment(anchor, segmentsData[index])
+          ? anchor
+          : null,
+      );
+      if (anchors.some(Boolean)) persistAnchors();
+      const firstMissing = anchors.findIndex((anchor) => !anchor);
+      if (firstMissing < 0) {
+        activeSegmentIndex = 0;
+        renderStep();
+        displayAnchors(anchors, null);
         return;
       }
-      removeAnchor(key);
+      activeSegmentIndex = firstMissing;
     }
 
+    renderStep();
     showAnchorPanel(false);
   }
 
@@ -2225,13 +2474,14 @@
 
       cards.forEach((card, newIndex) => {
         card.dataset.cycleIndex = String(newIndex);
+        card.dataset.tone = String(newIndex);
         const label = card.querySelector("[data-cycle-label]");
         if (label) label.textContent = `周期 ${newIndex + 1}`;
 
         card.querySelectorAll("[name]").forEach((field) => {
           field.name = field.name
             .replace(
-              /^(revision|share_token)_\d+$/,
+              /^(revision|share_token|start_day|end_day)_\d+$/,
               (_, prefix) => `${prefix}_${newIndex}`,
             )
             .replace(
@@ -2239,9 +2489,6 @@
               (_, prefix, entryIndex) =>
                 `${prefix}_${newIndex}_${entryIndex}`,
             );
-          if (field.name === "primary_sequence") {
-            field.value = String(newIndex);
-          }
         });
 
         card.querySelectorAll("[id]").forEach((field) => {
@@ -2267,9 +2514,285 @@
       );
       if (cycleCountLabel) {
         cycleCountLabel.textContent =
-          `${cards.length} 个周期 · 同一自然日并行计算`;
+          `${cards.length} 个周期 · 按月份日期分段轮转`;
       }
       return cards;
+    }
+
+    const partitionRoot = document.querySelector("[data-month-partition]");
+    const partitionTrack = partitionRoot?.querySelector("[data-partition-track]");
+    const partitionRuler = partitionRoot?.querySelector("[data-partition-ruler]");
+    const partitionLegend = partitionRoot?.querySelector("[data-partition-legend]");
+    const partitionReadout = partitionRoot?.querySelector(
+      "[data-partition-readout]",
+    );
+    const partitionMonthDays =
+      Number(partitionRoot?.dataset.monthDays) || 31;
+    let partitionCards = [];
+    let partitionRanges = [];
+    let partitionDrag = null;
+
+    function equalSplitRanges(count) {
+      return Array.from({ length: count }, (_, index) => ({
+        startDay: 1 + Math.floor((index * 31) / count),
+        endDay: Math.floor(((index + 1) * 31) / count),
+      }));
+    }
+
+    function readPartitionRanges(cards) {
+      return cards.map((card, index) => {
+        const startValue = Number(
+          card.querySelector("[data-segment-start-input]")?.value,
+        );
+        const endValue = Number(
+          card.querySelector("[data-segment-end-input]")?.value,
+        );
+        if (
+          Number.isFinite(startValue) &&
+          Number.isFinite(endValue) &&
+          startValue >= 1 &&
+          endValue >= startValue
+        ) {
+          return { startDay: startValue, endDay: endValue };
+        }
+        return equalSplitRanges(cards.length)[index];
+      });
+    }
+
+    function writePartitionRanges() {
+      partitionCards.forEach((card, index) => {
+        const range = partitionRanges[index];
+        if (!range) return;
+        const startInput = card.querySelector("[data-segment-start-input]");
+        const endInput = card.querySelector("[data-segment-end-input]");
+        if (startInput) startInput.value = String(range.startDay);
+        if (endInput) endInput.value = String(range.endDay);
+        const cardRange = card.querySelector("[data-card-range]");
+        if (cardRange) {
+          const endDay = Math.min(range.endDay, partitionMonthDays);
+          cardRange.textContent = `${range.startDay}–${endDay}日`;
+        }
+        const legendItem = partitionLegend?.querySelectorAll(
+          "[data-partition-legend-item]",
+        )[index];
+        if (legendItem) {
+          legendItem.dataset.tone = String(index);
+          const title = legendItem.querySelector("strong");
+          if (title) {
+            title.textContent = card.dataset.cycleTitle || title.textContent;
+          }
+          const legendRange = legendItem.querySelector("[data-legend-range]");
+          if (legendRange) {
+            const endDay = Math.min(range.endDay, partitionMonthDays);
+            legendRange.textContent = `${range.startDay}–${endDay}日`;
+          }
+        }
+      });
+    }
+
+    function updatePartitionView() {
+      if (!partitionRoot || !partitionTrack) return;
+      const blocks = partitionTrack.querySelectorAll("[data-partition-segment]");
+      blocks.forEach((block, index) => {
+        const range = partitionRanges[index];
+        if (!range) return;
+        const startDay = Math.max(
+          1,
+          Math.min(range.startDay, partitionMonthDays),
+        );
+        const endDay = Math.max(
+          startDay,
+          Math.min(range.endDay, partitionMonthDays),
+        );
+        block.style.left = `${((startDay - 1) / partitionMonthDays) * 100}%`;
+        block.style.width = `${((endDay - startDay + 1) / partitionMonthDays) * 100}%`;
+        const rangeLabel = block.querySelector("[data-partition-range]");
+        if (rangeLabel) {
+          rangeLabel.textContent = `${startDay}–${endDay}日`;
+        }
+      });
+
+      const handles = partitionTrack.querySelectorAll("[data-partition-handle]");
+      handles.forEach((handle, index) => {
+        const range = partitionRanges[index];
+        const nextRange = partitionRanges[index + 1];
+        if (!range || !nextRange) return;
+        const min = index === 0 ? 1 : partitionRanges[index - 1].endDay + 1;
+        const max = Math.min(27, nextRange.endDay - 1);
+        handle.style.left = `${(range.endDay / partitionMonthDays) * 100}%`;
+        handle.setAttribute("aria-valuemin", String(min));
+        handle.setAttribute("aria-valuemax", String(max));
+        handle.setAttribute("aria-valuenow", String(range.endDay));
+        handle.setAttribute("aria-valuetext", `${range.endDay}号分割线`);
+        const label = handle.querySelector("[data-partition-handle-label]");
+        if (label) label.textContent = `${range.endDay}号`;
+      });
+
+      if (partitionReadout) {
+        const boundaries = partitionRanges
+          .slice(0, -1)
+          .map((range) => `${range.endDay}号`)
+          .join("、");
+        partitionReadout.textContent = boundaries
+          ? `分割线：${boundaries}；共 ${partitionRanges.length} 段，每段至少 1 天。`
+          : `当前只有 ${partitionRanges.length} 段，不需要分割线。`;
+      }
+    }
+
+    function setPartitionBoundary(index, day) {
+      if (index < 0 || index >= partitionRanges.length - 1) return;
+      const min = index === 0 ? 1 : partitionRanges[index - 1].endDay + 1;
+      const max = Math.min(27, partitionRanges[index + 1].endDay - 1);
+      const clamped = Math.max(min, Math.min(max, Math.round(day)));
+      if (partitionRanges[index].endDay === clamped) return;
+      partitionRanges[index].endDay = clamped;
+      partitionRanges[index + 1].startDay = clamped + 1;
+      writePartitionRanges();
+      updatePartitionView();
+    }
+
+    function handlePartitionPointerMove(event) {
+      if (!partitionDrag || !partitionTrack) return;
+      if (event.pointerId !== partitionDrag.pointerId) return;
+      const rect = partitionTrack.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const ratio = (event.clientX - rect.left) / rect.width;
+      setPartitionBoundary(
+        partitionDrag.index,
+        ratio * partitionMonthDays,
+      );
+    }
+
+    function finishPartitionDrag(event) {
+      if (!partitionDrag) return;
+      if (event && event.pointerId !== partitionDrag.pointerId) return;
+      partitionDrag.handle.classList.remove("is-dragging");
+      partitionDrag = null;
+    }
+
+    function startPartitionDrag(event) {
+      const handle = event.currentTarget;
+      const index = Number(handle.dataset.partitionHandle);
+      if (!Number.isFinite(index)) return;
+      event.preventDefault();
+      partitionDrag = {
+        index,
+        pointerId: event.pointerId,
+        handle,
+      };
+      handle.classList.add("is-dragging");
+      handle.setPointerCapture?.(event.pointerId);
+    }
+
+    function handlePartitionKey(event) {
+      const handle = event.currentTarget;
+      const index = Number(handle.dataset.partitionHandle);
+      if (!Number.isFinite(index) || !partitionRanges[index]) return;
+      const current = partitionRanges[index].endDay;
+      let next = current;
+      switch (event.key) {
+        case "ArrowLeft":
+          next = current - 1;
+          break;
+        case "ArrowRight":
+          next = current + 1;
+          break;
+        case "PageDown":
+          next = current - 5;
+          break;
+        case "PageUp":
+          next = current + 5;
+          break;
+        case "Home":
+          next = 0;
+          break;
+        case "End":
+          next = 99;
+          break;
+        default:
+          return;
+      }
+      event.preventDefault();
+      setPartitionBoundary(index, next);
+    }
+
+    function buildPartition() {
+      if (!partitionRoot || !partitionTrack) return;
+      partitionCards = Array.from(
+        document.querySelectorAll("[data-timeline-cycle]"),
+      );
+      partitionRanges = readPartitionRanges(partitionCards);
+      partitionTrack.replaceChildren();
+      if (partitionLegend) {
+        partitionLegend.replaceChildren();
+        partitionCards.forEach((card, index) => {
+          const item = document.createElement("li");
+          item.dataset.partitionLegendItem = String(index);
+          item.dataset.tone = String(index);
+          const swatch = document.createElement("span");
+          swatch.className = "partition-swatch";
+          swatch.setAttribute("aria-hidden", "true");
+          const title = document.createElement("strong");
+          title.textContent = card.dataset.cycleTitle || `周期 ${index + 1}`;
+          const range = document.createElement("span");
+          range.dataset.legendRange = "";
+          item.append(swatch, title, range);
+          partitionLegend.append(item);
+        });
+      }
+      if (partitionRuler) {
+        partitionRuler.replaceChildren();
+        for (let day = 1; day <= partitionMonthDays; day += 1) {
+          const tick = document.createElement("span");
+          tick.className = "partition-day-tick";
+          tick.textContent = String(day);
+          partitionRuler.append(tick);
+        }
+      }
+      partitionCards.forEach((card, index) => {
+        const block = document.createElement("div");
+        block.className = `partition-segment partition-tone-${index % 5}`;
+        block.dataset.partitionSegment = String(index);
+        const title = document.createElement("span");
+        title.className = "partition-segment-title";
+        title.textContent = card.dataset.cycleTitle || `周期 ${index + 1}`;
+        const range = document.createElement("span");
+        range.className = "partition-segment-range";
+        range.dataset.partitionRange = "";
+        block.append(title, range);
+        partitionTrack.append(block);
+
+        if (index < partitionCards.length - 1) {
+          const handle = document.createElement("button");
+          handle.type = "button";
+          handle.className = "partition-handle";
+          handle.dataset.partitionHandle = String(index);
+          handle.setAttribute("role", "slider");
+          handle.setAttribute(
+            "aria-label",
+            `第 ${index + 1} 段与第 ${index + 2} 段的分割线`,
+          );
+          const line = document.createElement("span");
+          line.className = "partition-handle-line";
+          const label = document.createElement("span");
+          label.className = "partition-handle-label";
+          label.dataset.partitionHandleLabel = "";
+          handle.append(line, label);
+          handle.addEventListener("pointerdown", startPartitionDrag);
+          handle.addEventListener("keydown", handlePartitionKey);
+          partitionTrack.append(handle);
+        }
+      });
+      writePartitionRanges();
+      updatePartitionView();
+    }
+
+    function initMonthPartition() {
+      if (!partitionRoot || !partitionTrack) return;
+      buildPartition();
+      window.addEventListener("pointermove", handlePartitionPointerMove);
+      window.addEventListener("pointerup", finishPartitionDrag);
+      window.addEventListener("pointercancel", finishPartitionDrag);
     }
 
     document.querySelectorAll("[data-remove-pending-cycle]").forEach((button) => {
@@ -2284,19 +2807,20 @@
 
         const card = button.closest("[data-timeline-cycle]");
         if (!card) return;
-        const primaryWasChecked =
-          card.querySelector('input[name="primary_sequence"]')?.checked;
         card.remove();
         const remainingCards = renumberTimelineCycles();
-        if (primaryWasChecked && remainingCards[0]) {
-          const primary = remainingCards[0].querySelector(
-            'input[name="primary_sequence"]',
-          );
-          if (primary) primary.checked = true;
+        if (partitionRoot && remainingCards.length > 0) {
+          const ranges = equalSplitRanges(remainingCards.length);
+          partitionCards = remainingCards;
+          partitionRanges = ranges;
+          writePartitionRanges();
+          buildPartition();
         }
         announce("待发布周期已移除");
       });
     });
+
+    initMonthPartition();
 
     function generateAccessCode() {
       if (!window.crypto?.getRandomValues) return "";
@@ -2581,9 +3105,14 @@
         const title = button.dataset.segmentTitle || "此周期";
         const start = button.dataset.segmentStart || "";
         const end = button.dataset.segmentEnd || "";
+        const card = button.closest("[data-timeline-cycle]");
+        const cards = Array.from(
+          document.querySelectorAll("[data-timeline-cycle]"),
+        );
+        const absorb = cards[0] === card ? "后续周期" : "前一周期";
         const confirmed = await showAppConfirm({
           title: "删除此周期？",
-          description: `“${title}”（${start} 至 ${end}）删除后无法恢复，这些日期将由前一周期接管。`,
+          description: `“${title}”（${start}–${end}日）删除后无法恢复，这些日期将由${absorb}接管。`,
           kicker: "CYCLE / DELETE",
           confirmLabel: "删除此周期",
           tone: "danger",

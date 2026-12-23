@@ -59,7 +59,7 @@ func (s *Store) ListCycleSummariesPage(
 
 	rows, err := s.db.QueryContext(
 		ctx,
-		`SELECT g.id, g.primary_revision_id, g.title, g.timezone,
+		`SELECT g.id, g.title, g.timezone,
 		        g.created_at, g.updated_at, g.is_active,
 		        (SELECT COUNT(*) FROM schedule_entries e
 		         WHERE e.revision_id = g.primary_revision_id),
@@ -89,7 +89,6 @@ func (s *Store) ListCycleSummariesPage(
 		)
 		if err := rows.Scan(
 			&cycle.GroupID,
-			&cycle.PrimaryRevisionID,
 			&cycle.Title,
 			&cycle.Timezone,
 			&published,

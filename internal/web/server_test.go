@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"html"
 	"io"
 	"log/slog"
 	"net/http"
@@ -233,7 +234,9 @@ func TestPreviewAndWorkbook(t *testing.T) {
 	if err := json.Unmarshal(body, &preview); err != nil {
 		t.Fatalf("decoding preview: %v", err)
 	}
-	if preview.Phase != 0 || len(preview.Days) < 28 {
+	if len(preview.Segments) != 1 ||
+		preview.Segments[0].Phase != 0 ||
+		len(preview.Days) < 28 {
 		t.Fatalf("preview = %#v", preview)
 	}
 	if preview.Days[anchorDayIndex(anchorDate)].Post != "北闸" {
@@ -333,7 +336,7 @@ func TestExportUsesEditedCalendar(t *testing.T) {
 		"_csrf":              {csrfToken},
 		"anchor_revision_id": {formatID(cycle.RevisionID)},
 		"anchor_date":        {anchorDate},
-		"phase":              {strconv.Itoa(preview.Phase)},
+		"phase":              {strconv.Itoa(preview.Segments[0].Phase)},
 		"edits":              {string(editedLabels)},
 	})
 	if err != nil {
@@ -421,16 +424,26 @@ func TestEmployeeWheelHidesDuplicatePostsButCyclesRemainActive(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reading employee page: %v", err)
 	}
-	if !strings.Contains(string(pageBody), `data-post="南门"`) {
-		t.Fatal("employee wheel does not contain the unique post")
+	segments := employeeSegmentsFromPage(t, string(pageBody))
+	if len(segments) != 1 {
+		t.Fatalf("employee segments = %#v", segments)
 	}
-	for _, post := range []string{"北闸", "东门"} {
-		if strings.Contains(string(pageBody), `data-post="`+post+`"`) {
-			t.Fatalf("employee wheel contains duplicate post %q", post)
+	foundUnique := false
+	for _, post := range segments[0].Posts {
+		if post.Post == "南门" {
+			foundUnique = true
+		}
+		if post.Post == "北闸" || post.Post == "东门" {
+			t.Fatalf("employee wheel contains duplicate post %q", post.Post)
 		}
 	}
-	if !strings.Contains(string(pageBody), `<strong class="confusing-post">北闸</strong>`) ||
-		!strings.Contains(string(pageBody), `<strong class="confusing-post">东门</strong>`) ||
+	if !foundUnique {
+		t.Fatal("employee wheel does not contain the unique post")
+	}
+	if len(segments[0].ConfusingPosts) != 2 {
+		t.Fatalf("confusing posts = %#v", segments[0].ConfusingPosts)
+	}
+	if !strings.Contains(string(pageBody), "data-confusing-posts") ||
 		!strings.Contains(string(pageBody), "为混淆班次，不可选。") ||
 		!strings.Contains(string(pageBody), "请选择其他岗位作为锚点。") {
 		t.Fatal("employee page does not explain the hidden confusing post")
@@ -481,7 +494,9 @@ func TestEmployeeWheelHidesDuplicatePostsButCyclesRemainActive(t *testing.T) {
 	if err := json.NewDecoder(response.Body).Decode(&preview); err != nil {
 		t.Fatalf("decoding resolved preview: %v", err)
 	}
-	if preview.Phase != 4 || len(preview.Days) < 28 {
+	if len(preview.Segments) != 1 ||
+		preview.Segments[0].Phase != 4 ||
+		len(preview.Days) < 28 {
 		t.Fatalf("resolved preview = %#v", preview)
 	}
 	present := make(map[string]bool)
@@ -539,7 +554,9 @@ func TestEmployeeDateWheelDefaultsToToday(t *testing.T) {
 		`id="anchor-date-wheel"`,
 		`id="anchor-today"`,
 		`id="anchor-post-wheel"`,
-		`name="phase" id="export-phase"`,
+		`id="anchor-step-track"`,
+		`data-anchor-step="1"`,
+		`name="anchors" id="export-anchors"`,
 		`name="edits" id="export-edits"`,
 		`id="edit-schedule-button"`,
 		`id="calendar-shift-picker"`,
@@ -972,7 +989,17 @@ func TestAdminPublishesCycleUsingParsedNotes(t *testing.T) {
 	if len(cycles) != 1 {
 		t.Fatalf("cycle count = %d, want 1", len(cycles))
 	}
-	schedule, err := persistence.ScheduleByRevisionID(context.Background(), cycles[0].PrimaryRevisionID)
+	firstGroup, err := persistence.TimelineByOwnerRevision(
+		context.Background(),
+		cycles[0].GroupID,
+	)
+	if err != nil {
+		t.Fatalf("TimelineByOwnerRevision() error = %v", err)
+	}
+	schedule, err := persistence.ScheduleByRevisionID(
+		context.Background(),
+		firstGroup.Segments[0].RevisionID,
+	)
 	if err != nil {
 		t.Fatalf("ScheduleByRevisionID() error = %v", err)
 	}
@@ -1046,7 +1073,17 @@ func TestAdminPublishesDuplicateParsedPosts(t *testing.T) {
 	if len(cycles) != 1 {
 		t.Fatalf("cycle count = %d, want 1", len(cycles))
 	}
-	schedule, err := persistence.ScheduleByRevisionID(context.Background(), cycles[0].PrimaryRevisionID)
+	firstGroup, err := persistence.TimelineByOwnerRevision(
+		context.Background(),
+		cycles[0].GroupID,
+	)
+	if err != nil {
+		t.Fatalf("TimelineByOwnerRevision() error = %v", err)
+	}
+	schedule, err := persistence.ScheduleByRevisionID(
+		context.Background(),
+		firstGroup.Segments[0].RevisionID,
+	)
 	if err != nil {
 		t.Fatalf("ScheduleByRevisionID() error = %v", err)
 	}
@@ -1082,7 +1119,7 @@ func TestAdminBatchPreviewRejectsAnyInvalidShare(t *testing.T) {
 	}
 }
 
-func TestAdminPublishesParallelCyclesWithoutDateRanges(t *testing.T) {
+func TestAdminPublishesSegmentedCycles(t *testing.T) {
 	t.Parallel()
 
 	server, persistence, client := newTestServer(t)
@@ -1092,42 +1129,101 @@ func TestAdminPublishesParallelCyclesWithoutDateRanges(t *testing.T) {
 	token := makeTestShare(t)
 
 	response, err := client.PostForm(server.URL+"/admin/schedule/publish", url.Values{
-		"_csrf":            {csrfToken},
-		"timeline_id":      {"0"},
-		"cycle_count":      {"2"},
-		"primary_sequence": {"0"},
-		"timeline_title":   {"并行周期"},
-		"share_token_0":    {token},
-		"share_token_1":    {token},
-		"revision_0":       {"0"},
-		"revision_1":       {"0"},
-		"start_0":          {"2026-10-01"},
-		"end_0":            {"2026-10-10"},
-		"start_1":          {"2026-10-12"},
-		"end_1":            {"2026-10-31"},
-		"access_code":      {"GAPCODE8"},
-		"export_0_0":       {"白班"},
-		"post_0_0":         {"北闸"},
-		"export_1_0":       {"白班"},
-		"post_1_0":         {"北闸"},
+		"_csrf":          {csrfToken},
+		"timeline_id":    {"0"},
+		"cycle_count":    {"2"},
+		"timeline_title": {"分段周期"},
+		"share_token_0":  {token},
+		"share_token_1":  {token},
+		"revision_0":     {"0"},
+		"revision_1":     {"0"},
+		"start_day_0":    {"1"},
+		"end_day_0":      {"10"},
+		"start_day_1":    {"11"},
+		"end_day_1":      {"31"},
+		"access_code":    {"GAPCODE8"},
+		"export_0_0":     {"白班"},
+		"post_0_0":       {"北闸"},
+		"export_1_0":     {"白班"},
+		"post_1_0":       {"北闸"},
 	})
 	if err != nil {
-		t.Fatalf("POST timeline gap error = %v", err)
+		t.Fatalf("POST segmented publish error = %v", err)
 	}
 	defer response.Body.Close()
 	body, err := io.ReadAll(response.Body)
 	if err != nil {
-		t.Fatalf("reading timeline gap response: %v", err)
+		t.Fatalf("reading segmented publish response: %v", err)
 	}
 	if response.StatusCode != http.StatusOK || response.Request.URL.Path != "/admin" {
-		t.Fatalf("parallel publish status = %d, body = %s", response.StatusCode, body)
+		t.Fatalf("segmented publish status = %d, body = %s", response.StatusCode, body)
 	}
 	summaries, err := persistence.ListCycleSummaries(context.Background())
 	if err != nil {
 		t.Fatalf("ListCycleSummaries() error = %v", err)
 	}
 	if len(summaries) != 1 || summaries[0].MemberCount != 2 {
-		t.Fatalf("parallel group summaries = %#v", summaries)
+		t.Fatalf("segmented group summaries = %#v", summaries)
+	}
+	timeline, err := persistence.TimelineByOwnerRevision(
+		context.Background(),
+		summaries[0].GroupID,
+	)
+	if err != nil {
+		t.Fatalf("TimelineByOwnerRevision() error = %v", err)
+	}
+	if timeline.Segments[0].StartDay != 1 || timeline.Segments[0].EndDay != 10 ||
+		timeline.Segments[1].StartDay != 11 || timeline.Segments[1].EndDay != 31 {
+		t.Fatalf("segmented ranges = %#v", timeline.Segments)
+	}
+}
+
+func TestAdminRejectsSegmentedCyclesWithGap(t *testing.T) {
+	t.Parallel()
+
+	server, persistence, client := newTestServer(t)
+	defer server.Close()
+	loginAsAdmin(t, client, server.URL)
+	csrfToken := sessionCSRF(t, client, persistence, server.URL)
+	token := makeTestShare(t)
+
+	response, err := client.PostForm(server.URL+"/admin/schedule/publish", url.Values{
+		"_csrf":          {csrfToken},
+		"timeline_id":    {"0"},
+		"cycle_count":    {"2"},
+		"timeline_title": {"缺口周期"},
+		"share_token_0":  {token},
+		"share_token_1":  {token},
+		"revision_0":     {"0"},
+		"revision_1":     {"0"},
+		"start_day_0":    {"1"},
+		"end_day_0":      {"10"},
+		"start_day_1":    {"12"},
+		"end_day_1":      {"31"},
+		"access_code":    {"GAPCODE9"},
+		"export_0_0":     {"白班"},
+		"post_0_0":       {"北闸"},
+		"export_1_0":     {"白班"},
+		"post_1_0":       {"北闸"},
+	})
+	if err != nil {
+		t.Fatalf("POST gap publish error = %v", err)
+	}
+	defer response.Body.Close()
+	body, err := io.ReadAll(response.Body)
+	if err != nil {
+		t.Fatalf("reading gap publish response: %v", err)
+	}
+	if response.StatusCode != http.StatusUnprocessableEntity ||
+		!strings.Contains(string(body), "starts on day 12") {
+		t.Fatalf("gap publish status = %d, body = %s", response.StatusCode, body)
+	}
+	summaries, err := persistence.ListCycleSummaries(context.Background())
+	if err != nil {
+		t.Fatalf("ListCycleSummaries() error = %v", err)
+	}
+	if len(summaries) != 0 {
+		t.Fatalf("gap publish should not create a group: %#v", summaries)
 	}
 }
 
@@ -1146,8 +1242,8 @@ func TestAdminPublishesAndDeletesAppendedTimelineSegment(t *testing.T) {
 	now := time.Now().In(location)
 	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, location)
 	monthEnd := monthStart.AddDate(0, 1, -1)
-	firstAnchor := monthStart.AddDate(0, 0, 15)
-	secondAnchor := monthStart.AddDate(0, 0, 19)
+	firstAnchor := monthStart.AddDate(0, 0, 7)
+	secondAnchor := monthStart.AddDate(0, 0, 13)
 
 	firstToken := makeTestShare(t)
 	secondToken := makeTestShareWithCycle(t, []any{
@@ -1176,24 +1272,23 @@ func TestAdminPublishesAndDeletesAppendedTimelineSegment(t *testing.T) {
 
 	accessCode := "MULTI85"
 	response, err = adminClient.PostForm(server.URL+"/admin/schedule/publish", url.Values{
-		"_csrf":            {adminCSRF},
-		"timeline_id":      {"0"},
-		"cycle_count":      {"2"},
-		"primary_sequence": {"1"},
-		"timeline_title":   {"跨段考勤"},
-		"share_token_0":    {firstToken},
-		"share_token_1":    {secondToken},
-		"revision_0":       {"0"},
-		"revision_1":       {"0"},
-		"start_0":          {monthStart.Format(time.DateOnly)},
-		"end_0":            {firstAnchor.AddDate(0, 0, -1).Format(time.DateOnly)},
-		"start_1":          {firstAnchor.Format(time.DateOnly)},
-		"end_1":            {monthEnd.Format(time.DateOnly)},
-		"access_code":      {accessCode},
-		"export_0_0":       {"白班"},
-		"post_0_0":         {"北闸"},
-		"export_1_0":       {"24班"},
-		"post_1_0":         {"南门"},
+		"_csrf":          {adminCSRF},
+		"timeline_id":    {"0"},
+		"cycle_count":    {"2"},
+		"timeline_title": {"跨段考勤"},
+		"share_token_0":  {firstToken},
+		"share_token_1":  {secondToken},
+		"revision_0":     {"0"},
+		"revision_1":     {"0"},
+		"start_day_0":    {"1"},
+		"end_day_0":      {"10"},
+		"start_day_1":    {"11"},
+		"end_day_1":      {"31"},
+		"access_code":    {accessCode},
+		"export_0_0":     {"白班"},
+		"post_0_0":       {"北闸"},
+		"export_1_0":     {"24班"},
+		"post_1_0":       {"南门"},
 	})
 	if err != nil {
 		t.Fatalf("POST multi-cycle publish error = %v", err)
@@ -1254,16 +1349,24 @@ func TestAdminPublishesAndDeletesAppendedTimelineSegment(t *testing.T) {
 	loginAsEmployee(t, employeeClient, server.URL, accessCode)
 	employeeCSRF := sessionCSRF(t, employeeClient, persistence, server.URL)
 
+	anchors := []previewAnchor{
+		{
+			RevisionID: timeline.Segments[0].RevisionID,
+			AnchorDate: firstAnchor.Format(time.DateOnly),
+			Post:       "北闸",
+		},
+		{
+			RevisionID: timeline.Segments[1].RevisionID,
+			AnchorDate: secondAnchor.Format(time.DateOnly),
+			Post:       "南门",
+		},
+	}
 	previewHTTPResponse := previewAsEmployee(
 		t,
 		employeeClient,
 		server.URL,
 		employeeCSRF,
-		previewRequest{
-			RevisionID: timeline.Segments[1].RevisionID,
-			AnchorDate: firstAnchor.Format(time.DateOnly),
-			Post:       "南门",
-		},
+		previewRequest{Anchors: anchors},
 	)
 	var crossSegmentPreview previewResponse
 	if err := json.NewDecoder(previewHTTPResponse.Body).Decode(&crossSegmentPreview); err != nil {
@@ -1273,16 +1376,19 @@ func TestAdminPublishesAndDeletesAppendedTimelineSegment(t *testing.T) {
 	previewHTTPResponse.Body.Close()
 	if previewHTTPResponse.StatusCode != http.StatusOK ||
 		len(crossSegmentPreview.Days) != monthEnd.Day() ||
+		len(crossSegmentPreview.Segments) != 2 ||
 		crossSegmentPreview.Days[15].Label != "24班" {
 		t.Fatalf("cross-segment preview = %#v, status = %d",
 			crossSegmentPreview, previewHTTPResponse.StatusCode)
 	}
 
+	anchorsPayload, err := json.Marshal(anchors)
+	if err != nil {
+		t.Fatalf("json.Marshal(anchors) error = %v", err)
+	}
 	exportResponse, err := employeeClient.PostForm(server.URL+"/app/export", url.Values{
-		"_csrf":              {employeeCSRF},
-		"anchor_revision_id": {formatID(timeline.Segments[1].RevisionID)},
-		"anchor_date":        {firstAnchor.Format(time.DateOnly)},
-		"phase":              {strconv.Itoa(crossSegmentPreview.Phase)},
+		"_csrf":   {employeeCSRF},
+		"anchors": {string(anchorsPayload)},
 	})
 	if err != nil {
 		t.Fatalf("POST cross-segment export error = %v", err)
@@ -1352,19 +1458,20 @@ func TestAdminPublishesAndDeletesAppendedTimelineSegment(t *testing.T) {
 		employeeClient,
 		server.URL,
 		employeeCSRF,
-		previewRequest{
-			RevisionID: timeline.Segments[1].RevisionID,
-			AnchorDate: secondAnchor.Format(time.DateOnly),
-			Post:       "南门",
-		},
+		previewRequest{Anchors: []previewAnchor{
+			{
+				RevisionID: timeline.Segments[1].RevisionID,
+				AnchorDate: secondAnchor.Format(time.DateOnly),
+				Post:       "南门",
+			},
+		}},
 	)
 	body, err := io.ReadAll(response.Body)
 	response.Body.Close()
 	if err != nil {
 		t.Fatalf("reading deleted anchor preview: %v", err)
 	}
-	if response.StatusCode != http.StatusUnprocessableEntity ||
-		!strings.Contains(string(body), "无法唯一定位") {
+	if response.StatusCode != http.StatusUnprocessableEntity {
 		t.Fatalf("deleted anchor status = %d, body = %s", response.StatusCode, body)
 	}
 
@@ -1421,6 +1528,167 @@ func TestAdminPublishesAndDeletesAppendedTimelineSegment(t *testing.T) {
 	response.Body.Close()
 	if response.StatusCode != http.StatusNotFound {
 		t.Fatalf("forged segment delete status = %d, want 404", response.StatusCode)
+	}
+}
+
+func TestEmployeePreviewRequiresEverySegmentAnchorInsideItsRange(t *testing.T) {
+	t.Parallel()
+
+	server, persistence, client := newTestServer(t)
+	defer server.Close()
+
+	location, err := time.LoadLocation("Asia/Shanghai")
+	if err != nil {
+		t.Fatalf("time.LoadLocation() error = %v", err)
+	}
+	now := time.Now().In(location)
+	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, location)
+	schedules := []domain.Schedule{
+		segmentedTestSchedule("分段A", "北闸", domain.ExportDay),
+		segmentedTestSchedule("分段B", "南门", domain.ExportNight),
+		segmentedTestSchedule("分段C", "东门", domain.Export24),
+	}
+	plans := []domain.TimelineSegmentPlan{
+		{Schedule: schedules[0], StartDay: 1, EndDay: 10},
+		{Schedule: schedules[1], StartDay: 11, EndDay: 15},
+		{Schedule: schedules[2], StartDay: 16, EndDay: 31},
+	}
+	group, err := persistence.PublishTimeline(
+		context.Background(),
+		"分段测试组",
+		"Asia/Shanghai",
+		plans,
+		mustHash(t, "SEGCODE8"),
+		auth.HashToken("SEGCODE8"),
+	)
+	if err != nil {
+		t.Fatalf("PublishTimeline() error = %v", err)
+	}
+	loginAsEmployee(t, client, server.URL, "SEGCODE8")
+	csrfToken := sessionCSRF(t, client, persistence, server.URL)
+
+	anchors := []previewAnchor{
+		{
+			RevisionID: group.Segments[0].RevisionID,
+			AnchorDate: monthStart.AddDate(0, 0, 4).Format(time.DateOnly),
+			Post:       "北闸",
+		},
+		{
+			RevisionID: group.Segments[1].RevisionID,
+			AnchorDate: monthStart.AddDate(0, 0, 11).Format(time.DateOnly),
+			Post:       "南门",
+		},
+		{
+			RevisionID: group.Segments[2].RevisionID,
+			AnchorDate: monthStart.AddDate(0, 0, 19).Format(time.DateOnly),
+			Post:       "东门",
+		},
+	}
+
+	response := previewAsEmployee(
+		t,
+		client,
+		server.URL,
+		csrfToken,
+		previewRequest{Anchors: anchors[:2]},
+	)
+	body, err := io.ReadAll(response.Body)
+	response.Body.Close()
+	if err != nil {
+		t.Fatalf("reading missing-anchor preview: %v", err)
+	}
+	if response.StatusCode != http.StatusUnprocessableEntity ||
+		!strings.Contains(string(body), "请完成每个周期分段的定位") {
+		t.Fatalf("missing anchor status = %d, body = %s", response.StatusCode, body)
+	}
+
+	outOfRange := []previewAnchor{
+		{
+			RevisionID: group.Segments[0].RevisionID,
+			AnchorDate: monthStart.AddDate(0, 0, 11).Format(time.DateOnly),
+			Post:       "北闸",
+		},
+		anchors[1],
+		anchors[2],
+	}
+	response = previewAsEmployee(
+		t,
+		client,
+		server.URL,
+		csrfToken,
+		previewRequest{Anchors: outOfRange},
+	)
+	body, err = io.ReadAll(response.Body)
+	response.Body.Close()
+	if err != nil {
+		t.Fatalf("reading out-of-range preview: %v", err)
+	}
+	if response.StatusCode != http.StatusUnprocessableEntity ||
+		!strings.Contains(string(body), "定位日期必须在管理员设置的周期时限内") {
+		t.Fatalf("out-of-range status = %d, body = %s", response.StatusCode, body)
+	}
+
+	response = previewAsEmployee(
+		t,
+		client,
+		server.URL,
+		csrfToken,
+		previewRequest{Anchors: anchors},
+	)
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(response.Body)
+		t.Fatalf("valid preview status = %d, body = %s", response.StatusCode, body)
+	}
+	var preview previewResponse
+	if err := json.NewDecoder(response.Body).Decode(&preview); err != nil {
+		t.Fatalf("decoding segmented preview: %v", err)
+	}
+	if len(preview.Segments) != 3 || len(preview.Days) < 28 {
+		t.Fatalf("segmented preview = %#v", preview)
+	}
+	if preview.Days[4].Label != "白班" ||
+		preview.Days[11].Label != "夜班" ||
+		preview.Days[19].Label != "24班" {
+		t.Fatalf(
+			"anchored labels = day5:%q day12:%q day20:%q",
+			preview.Days[4].Label,
+			preview.Days[11].Label,
+			preview.Days[19].Label,
+		)
+	}
+}
+
+func segmentedTestSchedule(
+	title string,
+	post string,
+	label domain.ExportLabel,
+) domain.Schedule {
+	return domain.Schedule{
+		Title:        title,
+		Timezone:     "Asia/Shanghai",
+		SourceSHA256: "segmented-" + title,
+		Entries: []domain.Entry{
+			{
+				Phase:        0,
+				Kind:         domain.ShiftWork,
+				RawName:      string(label),
+				ExportLabel:  label,
+				PostText:     post,
+				StartTime:    "08:00",
+				EndTime:      "20:00",
+				EndDayOffset: 0,
+			},
+			{
+				Phase:        1,
+				Kind:         domain.ShiftOff,
+				RawName:      "休息",
+				ExportLabel:  domain.ExportBlank,
+				StartTime:    "00:00",
+				EndTime:      "00:00",
+				EndDayOffset: 0,
+			},
+		},
 	}
 }
 
@@ -1519,6 +1787,26 @@ func loginAsAdmin(t *testing.T, client *http.Client, baseURL string) {
 		t.Fatalf("admin login path = %q, status = %d, body = %s",
 			response.Request.URL.Path, response.StatusCode, body)
 	}
+}
+
+func employeeSegmentsFromPage(t *testing.T, body string) []employeeSegmentData {
+	t.Helper()
+	const marker = `data-segments="`
+	start := strings.Index(body, marker)
+	if start < 0 {
+		t.Fatal("employee page is missing data-segments")
+	}
+	start += len(marker)
+	end := strings.Index(body[start:], `"`)
+	if end < 0 {
+		t.Fatal("employee page data-segments is not closed")
+	}
+	raw := html.UnescapeString(body[start : start+end])
+	var segments []employeeSegmentData
+	if err := json.Unmarshal([]byte(raw), &segments); err != nil {
+		t.Fatalf("decoding data-segments: %v", err)
+	}
+	return segments
 }
 
 func previewAsEmployee(

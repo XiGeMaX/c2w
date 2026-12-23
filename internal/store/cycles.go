@@ -5,11 +5,11 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"sort"
 	"strings"
 	"time"
 
 	"github.com/zhenbo/duty-attendance/internal/domain"
+	"github.com/zhenbo/duty-attendance/internal/schedule"
 )
 
 // PublishCycle creates a one-member group and its independent access code.
@@ -23,8 +23,11 @@ func (s *Store) PublishCycle(
 		ctx,
 		schedule.Title,
 		schedule.Timezone,
-		[]domain.TimelineSegmentPlan{{Schedule: schedule}},
-		0,
+		[]domain.TimelineSegmentPlan{{
+			Schedule: schedule,
+			StartDay: 1,
+			EndDay:   domain.TotalMonthDays,
+		}},
 		codeHash,
 		codeLookup,
 	)
@@ -110,22 +113,18 @@ func (s *Store) insertScheduleTx(
 	return schedule, nil
 }
 
-// PublishTimeline creates independent immutable cycles behind one access code.
-// The selected primary cycle supplies the exported workbook.
+// PublishTimeline creates date-segmented immutable cycles behind one access
+// code. Segments must cover each month exactly once.
 func (s *Store) PublishTimeline(
 	ctx context.Context,
 	title string,
 	timezone string,
 	plans []domain.TimelineSegmentPlan,
-	primarySequence int,
 	codeHash string,
 	codeLookup string,
 ) (domain.ScheduleTimeline, error) {
-	if len(plans) == 0 {
-		return domain.ScheduleTimeline{}, errors.New("group requires at least one cycle")
-	}
-	if primarySequence < 0 || primarySequence >= len(plans) {
-		return domain.ScheduleTimeline{}, errors.New("primary cycle is outside the group")
+	if err := validateTimelinePlans(plans, timezone); err != nil {
+		return domain.ScheduleTimeline{}, err
 	}
 
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -157,7 +156,7 @@ func (s *Store) PublishTimeline(
 		groupID,
 		title,
 		timezone,
-		insertedSchedules[primarySequence].RevisionID,
+		insertedSchedules[0].RevisionID,
 		now,
 		now,
 	); err != nil {
@@ -167,11 +166,14 @@ func (s *Store) PublishTimeline(
 	for sequence, current := range insertedSchedules {
 		if _, err := tx.ExecContext(
 			ctx,
-			`INSERT INTO schedule_group_members (group_id, revision_id, sequence)
-			 VALUES (?, ?, ?)`,
+			`INSERT INTO schedule_group_members (
+			   group_id, revision_id, sequence, start_day, end_day
+			 ) VALUES (?, ?, ?, ?, ?)`,
 			groupID,
 			current.RevisionID,
 			sequence,
+			plans[sequence].StartDay,
+			plans[sequence].EndDay,
 		); err != nil {
 			return domain.ScheduleTimeline{}, fmt.Errorf(
 				"inserting group member %d: %w",
@@ -205,35 +207,49 @@ func (s *Store) PublishTimeline(
 	return s.TimelineByOwnerRevision(ctx, groupID)
 }
 
-// UpdateTimeline appends immutable cycles and can switch the primary cycle.
+// UpdateTimeline replaces the group's ordered segments. Existing revision IDs
+// are retained, new schedules are inserted, and omitted existing members are
+// removed together with their schedule revisions.
 func (s *Store) UpdateTimeline(
 	ctx context.Context,
 	groupID int64,
 	plans []domain.TimelineSegmentPlan,
-	primarySequence int,
 ) (domain.ScheduleTimeline, error) {
+	timezone := ""
+	if len(plans) > 0 {
+		timezone = plans[0].Schedule.Timezone
+	}
+	if err := validateTimelinePlans(plans, timezone); err != nil {
+		return domain.ScheduleTimeline{}, err
+	}
+
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return domain.ScheduleTimeline{}, fmt.Errorf("starting group update: %w", err)
 	}
 	defer rollback(tx)
 
-	var exists int
+	var groupTimezone string
 	err = tx.QueryRowContext(
 		ctx,
-		`SELECT COUNT(*) FROM schedule_groups WHERE id = ?`,
+		`SELECT timezone FROM schedule_groups WHERE id = ?`,
 		groupID,
-	).Scan(&exists)
+	).Scan(&groupTimezone)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.ScheduleTimeline{}, ErrNotConfigured
+	}
 	if err != nil {
 		return domain.ScheduleTimeline{}, fmt.Errorf("querying group for update: %w", err)
 	}
-	if exists == 0 {
-		return domain.ScheduleTimeline{}, ErrNotConfigured
+	if groupTimezone != timezone {
+		return domain.ScheduleTimeline{}, errors.New(
+			"new cycles must use the same timezone as the cycle group",
+		)
 	}
 
 	rows, err := tx.QueryContext(
 		ctx,
-		`SELECT revision_id, sequence
+		`SELECT revision_id
 		 FROM schedule_group_members
 		 WHERE group_id = ?
 		 ORDER BY sequence`,
@@ -242,19 +258,14 @@ func (s *Store) UpdateTimeline(
 	if err != nil {
 		return domain.ScheduleTimeline{}, fmt.Errorf("querying group members: %w", err)
 	}
-	revisionIDs := make([]int64, 0, len(plans)+4)
-	maxSequence := -1
+	existingIDs := make(map[int64]struct{}, len(plans)+4)
 	for rows.Next() {
 		var revisionID int64
-		var sequence int
-		if err := rows.Scan(&revisionID, &sequence); err != nil {
+		if err := rows.Scan(&revisionID); err != nil {
 			rows.Close()
 			return domain.ScheduleTimeline{}, fmt.Errorf("scanning group member: %w", err)
 		}
-		revisionIDs = append(revisionIDs, revisionID)
-		if sequence > maxSequence {
-			maxSequence = sequence
-		}
+		existingIDs[revisionID] = struct{}{}
 	}
 	if err := rows.Close(); err != nil {
 		return domain.ScheduleTimeline{}, fmt.Errorf("closing group member rows: %w", err)
@@ -262,52 +273,147 @@ func (s *Store) UpdateTimeline(
 	if err := rows.Err(); err != nil {
 		return domain.ScheduleTimeline{}, fmt.Errorf("iterating group members: %w", err)
 	}
-	if len(revisionIDs) == 0 {
+	if len(existingIDs) == 0 {
 		return domain.ScheduleTimeline{}, ErrNotFound
 	}
 
+	retained := make(map[int64]struct{}, len(plans))
+	resolved := make([]domain.Schedule, 0, len(plans))
 	for index, plan := range plans {
-		inserted, err := s.insertScheduleTx(ctx, tx, plan.Schedule)
-		if err != nil {
-			return domain.ScheduleTimeline{}, err
+		current := plan.Schedule
+		if current.RevisionID > 0 {
+			if _, ok := existingIDs[current.RevisionID]; !ok {
+				return domain.ScheduleTimeline{}, fmt.Errorf(
+					"cycle %d is not a member of the schedule group",
+					index+1,
+				)
+			}
+			if _, duplicate := retained[current.RevisionID]; duplicate {
+				return domain.ScheduleTimeline{}, fmt.Errorf(
+					"cycle %d is duplicated",
+					index+1,
+				)
+			}
+			retained[current.RevisionID] = struct{}{}
+		} else {
+			inserted, insertErr := s.insertScheduleTx(ctx, tx, current)
+			if insertErr != nil {
+				return domain.ScheduleTimeline{}, insertErr
+			}
+			// Learn the generated ID immediately so later validation and
+			// membership writes use the same identity.
+			current = inserted
+			plans[index].Schedule = inserted
 		}
-		sequence := maxSequence + index + 1
+		resolved = append(resolved, current)
+	}
+
+	if err := schedule.ValidateTimeline(domain.ScheduleTimeline{
+		GroupID:  groupID,
+		Timezone: groupTimezone,
+		Segments: timelineSegmentsFromPlans(plans, resolved),
+	}); err != nil {
+		return domain.ScheduleTimeline{}, err
+	}
+
+	if _, err := tx.ExecContext(
+		ctx,
+		`DELETE FROM schedule_group_members WHERE group_id = ?`,
+		groupID,
+	); err != nil {
+		return domain.ScheduleTimeline{}, fmt.Errorf("clearing group members: %w", err)
+	}
+	for index, current := range resolved {
 		if _, err := tx.ExecContext(
 			ctx,
-			`INSERT INTO schedule_group_members (group_id, revision_id, sequence)
-			 VALUES (?, ?, ?)`,
+			`INSERT INTO schedule_group_members (
+			   group_id, revision_id, sequence, start_day, end_day
+			 ) VALUES (?, ?, ?, ?, ?)`,
 			groupID,
-			inserted.RevisionID,
-			sequence,
+			current.RevisionID,
+			index,
+			plans[index].StartDay,
+			plans[index].EndDay,
 		); err != nil {
 			return domain.ScheduleTimeline{}, fmt.Errorf(
-				"appending group member %d: %w",
-				sequence,
+				"writing group segment %d: %w",
+				index+1,
 				err,
 			)
 		}
-		revisionIDs = append(revisionIDs, inserted.RevisionID)
 	}
 
-	if primarySequence < 0 || primarySequence >= len(revisionIDs) {
-		return domain.ScheduleTimeline{}, errors.New("primary cycle is outside the group")
-	}
 	if _, err := tx.ExecContext(
 		ctx,
 		`UPDATE schedule_groups
 		 SET primary_revision_id = ?, updated_at = ?
 		 WHERE id = ?`,
-		revisionIDs[primarySequence],
+		resolved[0].RevisionID,
 		s.now().Unix(),
 		groupID,
 	); err != nil {
-		return domain.ScheduleTimeline{}, fmt.Errorf("updating primary cycle: %w", err)
+		return domain.ScheduleTimeline{}, fmt.Errorf("updating group anchor cycle: %w", err)
+	}
+
+	for existingID := range existingIDs {
+		if _, kept := retained[existingID]; kept {
+			continue
+		}
+		if _, err := tx.ExecContext(
+			ctx,
+			`DELETE FROM schedule_revisions WHERE id = ?`,
+			existingID,
+		); err != nil {
+			return domain.ScheduleTimeline{}, fmt.Errorf(
+				"deleting replaced group cycle: %w",
+				err,
+			)
+		}
 	}
 
 	if err := tx.Commit(); err != nil {
 		return domain.ScheduleTimeline{}, fmt.Errorf("committing group update: %w", err)
 	}
 	return s.TimelineByOwnerRevision(ctx, groupID)
+}
+
+func validateTimelinePlans(plans []domain.TimelineSegmentPlan, timezone string) error {
+	if len(plans) == 0 {
+		return errors.New("group requires at least one cycle")
+	}
+	if len(plans) > domain.MaxTimelineSegments {
+		return fmt.Errorf(
+			"schedule group supports at most %d cycles",
+			domain.MaxTimelineSegments,
+		)
+	}
+	segments := timelineSegmentsFromPlans(plans, nil)
+	return schedule.ValidateTimeline(domain.ScheduleTimeline{
+		Timezone: timezone,
+		Segments: segments,
+	})
+}
+
+func timelineSegmentsFromPlans(
+	plans []domain.TimelineSegmentPlan,
+	resolved []domain.Schedule,
+) []domain.TimelineSegment {
+	segments := make([]domain.TimelineSegment, 0, len(plans))
+	for index, plan := range plans {
+		current := plan.Schedule
+		if index < len(resolved) {
+			current = resolved[index]
+		}
+		segments = append(segments, domain.TimelineSegment{
+			RevisionID: current.RevisionID,
+			Sequence:   index,
+			Title:      current.Title,
+			StartDay:   plan.StartDay,
+			EndDay:     plan.EndDay,
+			Schedule:   current,
+		})
+	}
+	return segments
 }
 
 // TimelineByOwnerRevision resolves a group by its stable group ID. The method
@@ -322,7 +428,7 @@ func (s *Store) TimelineByOwnerRevision(
 	)
 	err := s.db.QueryRowContext(
 		ctx,
-		`SELECT id, title, timezone, primary_revision_id, is_active
+		`SELECT id, title, timezone, is_active
 		 FROM schedule_groups
 		 WHERE id = ?`,
 		groupID,
@@ -330,7 +436,6 @@ func (s *Store) TimelineByOwnerRevision(
 		&group.GroupID,
 		&group.Title,
 		&group.Timezone,
-		&group.PrimaryRevisionID,
 		&active,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -343,7 +448,7 @@ func (s *Store) TimelineByOwnerRevision(
 
 	rows, err := s.db.QueryContext(
 		ctx,
-		`SELECT revision_id, sequence
+		`SELECT revision_id, sequence, start_day, end_day
 		 FROM schedule_group_members
 		 WHERE group_id = ?
 		 ORDER BY sequence`,
@@ -355,11 +460,18 @@ func (s *Store) TimelineByOwnerRevision(
 	type memberMeta struct {
 		revisionID int64
 		sequence   int
+		startDay   int
+		endDay     int
 	}
 	metas := make([]memberMeta, 0, 4)
 	for rows.Next() {
 		var meta memberMeta
-		if err := rows.Scan(&meta.revisionID, &meta.sequence); err != nil {
+		if err := rows.Scan(
+			&meta.revisionID,
+			&meta.sequence,
+			&meta.startDay,
+			&meta.endDay,
+		); err != nil {
 			rows.Close()
 			return domain.ScheduleTimeline{}, fmt.Errorf("scanning group member: %w", err)
 		}
@@ -389,14 +501,16 @@ func (s *Store) TimelineByOwnerRevision(
 			RevisionID: current.RevisionID,
 			Sequence:   meta.sequence,
 			Title:      current.Title,
+			StartDay:   meta.startDay,
+			EndDay:     meta.endDay,
 			Schedule:   current,
 		})
 	}
 	return group, nil
 }
 
-// DeleteTimelineSegment removes exactly one member. If it was primary, the
-// next remaining member is promoted. No other member is modified or removed.
+// DeleteTimelineSegment removes one date segment. The gap is absorbed by the
+// previous segment, or by the next segment when the first one is removed.
 func (s *Store) DeleteTimelineSegment(
 	ctx context.Context,
 	groupID int64,
@@ -408,77 +522,112 @@ func (s *Store) DeleteTimelineSegment(
 	}
 	defer rollback(tx)
 
-	var (
-		primaryRevisionID int64
-		sequence          int
-		title             string
-	)
-	err = tx.QueryRowContext(
+	rows, err := tx.QueryContext(
 		ctx,
-		`SELECT g.primary_revision_id, m.sequence, r.title
-		 FROM schedule_groups g
-		 JOIN schedule_group_members m ON m.group_id = g.id
+		`SELECT m.revision_id, m.sequence, m.start_day, m.end_day, r.title
+		 FROM schedule_group_members m
 		 JOIN schedule_revisions r ON r.id = m.revision_id
-		 WHERE g.id = ? AND m.revision_id = ?`,
+		 WHERE m.group_id = ?
+		 ORDER BY m.sequence`,
 		groupID,
-		revisionID,
-	).Scan(&primaryRevisionID, &sequence, &title)
-	if errors.Is(err, sql.ErrNoRows) {
+	)
+	if err != nil {
+		return domain.TimelineSegment{}, fmt.Errorf("querying group members: %w", err)
+	}
+	type member struct {
+		revisionID int64
+		sequence   int
+		startDay   int
+		endDay     int
+		title      string
+	}
+	members := make([]member, 0, 4)
+	for rows.Next() {
+		var item member
+		if err := rows.Scan(
+			&item.revisionID,
+			&item.sequence,
+			&item.startDay,
+			&item.endDay,
+			&item.title,
+		); err != nil {
+			rows.Close()
+			return domain.TimelineSegment{}, fmt.Errorf("scanning group member: %w", err)
+		}
+		members = append(members, item)
+	}
+	if err := rows.Close(); err != nil {
+		return domain.TimelineSegment{}, fmt.Errorf("closing group member rows: %w", err)
+	}
+	if err := rows.Err(); err != nil {
+		return domain.TimelineSegment{}, fmt.Errorf("iterating group members: %w", err)
+	}
+	if len(members) == 0 {
 		return domain.TimelineSegment{}, ErrNotFound
 	}
-	if err != nil {
-		return domain.TimelineSegment{}, fmt.Errorf("querying member for deletion: %w", err)
+	targetIndex := -1
+	for index, item := range members {
+		if item.revisionID == revisionID {
+			targetIndex = index
+			break
+		}
 	}
-
-	var memberCount int
-	if err := tx.QueryRowContext(
-		ctx,
-		`SELECT COUNT(*) FROM schedule_group_members WHERE group_id = ?`,
-		groupID,
-	).Scan(&memberCount); err != nil {
-		return domain.TimelineSegment{}, fmt.Errorf("counting group members: %w", err)
+	if targetIndex < 0 {
+		return domain.TimelineSegment{}, ErrNotFound
 	}
-	if memberCount <= 1 {
+	if len(members) <= 1 {
 		return domain.TimelineSegment{}, ErrLastTimelineSegment
 	}
+	target := members[targetIndex]
 
-	if primaryRevisionID == revisionID {
-		var replacementID int64
-		err := tx.QueryRowContext(
-			ctx,
-			`SELECT revision_id
-			 FROM schedule_group_members
-			 WHERE group_id = ? AND revision_id <> ?
-			 ORDER BY CASE WHEN sequence > ? THEN 0 ELSE 1 END, sequence
-			 LIMIT 1`,
-			groupID,
-			revisionID,
-			sequence,
-		).Scan(&replacementID)
-		if err != nil {
-			return domain.TimelineSegment{}, fmt.Errorf("selecting replacement primary: %w", err)
+	remaining := make([]member, 0, len(members)-1)
+	for index, item := range members {
+		if index == targetIndex {
+			continue
 		}
+		remaining = append(remaining, item)
+	}
+	if targetIndex > 0 {
+		previous := &remaining[targetIndex-1]
+		previous.endDay = target.endDay
+	} else {
+		next := &remaining[0]
+		next.startDay = target.startDay
+	}
+
+	if _, err := tx.ExecContext(
+		ctx,
+		`DELETE FROM schedule_group_members WHERE group_id = ?`,
+		groupID,
+	); err != nil {
+		return domain.TimelineSegment{}, fmt.Errorf("clearing group members: %w", err)
+	}
+	for index, item := range remaining {
 		if _, err := tx.ExecContext(
 			ctx,
-			`UPDATE schedule_groups
-			 SET primary_revision_id = ?, updated_at = ?
-			 WHERE id = ?`,
-			replacementID,
-			s.now().Unix(),
+			`INSERT INTO schedule_group_members (
+			   group_id, revision_id, sequence, start_day, end_day
+			 ) VALUES (?, ?, ?, ?, ?)`,
 			groupID,
+			item.revisionID,
+			index,
+			item.startDay,
+			item.endDay,
 		); err != nil {
-			return domain.TimelineSegment{}, fmt.Errorf("promoting replacement primary: %w", err)
+			return domain.TimelineSegment{}, fmt.Errorf("rewriting group segment: %w", err)
 		}
 	}
 
 	if _, err := tx.ExecContext(
 		ctx,
-		`DELETE FROM schedule_group_members
-		 WHERE group_id = ? AND revision_id = ?`,
+		`UPDATE schedule_groups
+		 SET primary_revision_id = ?, updated_at = ?
+		 WHERE id = ?`,
+		remaining[0].revisionID,
+		s.now().Unix(),
 		groupID,
-		revisionID,
 	); err != nil {
-		return domain.TimelineSegment{}, fmt.Errorf("deleting group member: %w", err)
+		return domain.TimelineSegment{}, fmt.Errorf("updating group anchor cycle: %w", err)
 	}
 	if _, err := tx.ExecContext(
 		ctx,
@@ -487,72 +636,15 @@ func (s *Store) DeleteTimelineSegment(
 	); err != nil {
 		return domain.TimelineSegment{}, fmt.Errorf("deleting member schedule: %w", err)
 	}
-	if _, err := tx.ExecContext(
-		ctx,
-		`UPDATE schedule_groups SET updated_at = ? WHERE id = ?`,
-		s.now().Unix(),
-		groupID,
-	); err != nil {
-		return domain.TimelineSegment{}, fmt.Errorf("touching schedule group: %w", err)
-	}
-
-	rows, err := tx.QueryContext(
-		ctx,
-		`SELECT revision_id, sequence
-		 FROM schedule_group_members
-		 WHERE group_id = ?
-		 ORDER BY sequence`,
-		groupID,
-	)
-	if err != nil {
-		return domain.TimelineSegment{}, fmt.Errorf("querying remaining members: %w", err)
-	}
-	type remainingMember struct {
-		revisionID int64
-		sequence   int
-	}
-	remaining := make([]remainingMember, 0, memberCount-1)
-	for rows.Next() {
-		var item remainingMember
-		if err := rows.Scan(&item.revisionID, &item.sequence); err != nil {
-			rows.Close()
-			return domain.TimelineSegment{}, fmt.Errorf("scanning remaining member: %w", err)
-		}
-		remaining = append(remaining, item)
-	}
-	if err := rows.Close(); err != nil {
-		return domain.TimelineSegment{}, fmt.Errorf("closing remaining members: %w", err)
-	}
-	if err := rows.Err(); err != nil {
-		return domain.TimelineSegment{}, fmt.Errorf("iterating remaining members: %w", err)
-	}
-	sort.Slice(remaining, func(i, j int) bool {
-		return remaining[i].sequence < remaining[j].sequence
-	})
-	for index, item := range remaining {
-		if item.sequence == index {
-			continue
-		}
-		if _, err := tx.ExecContext(
-			ctx,
-			`UPDATE schedule_group_members
-			 SET sequence = ?
-			 WHERE group_id = ? AND revision_id = ?`,
-			index,
-			groupID,
-			item.revisionID,
-		); err != nil {
-			return domain.TimelineSegment{}, fmt.Errorf("compacting member sequence: %w", err)
-		}
-	}
-
 	if err := tx.Commit(); err != nil {
 		return domain.TimelineSegment{}, fmt.Errorf("committing member deletion: %w", err)
 	}
 	return domain.TimelineSegment{
 		RevisionID: revisionID,
-		Sequence:   sequence,
-		Title:      title,
+		Sequence:   target.sequence,
+		Title:      target.title,
+		StartDay:   target.startDay,
+		EndDay:     target.endDay,
 	}, nil
 }
 
@@ -1013,7 +1105,7 @@ func (s *Store) RecordAccessCodeUse(ctx context.Context, groupID int64) error {
 func (s *Store) ListCycleSummaries(ctx context.Context) ([]domain.CycleSummary, error) {
 	rows, err := s.db.QueryContext(
 		ctx,
-		`SELECT g.id, g.primary_revision_id, g.title, g.timezone,
+		`SELECT g.id, g.title, g.timezone,
 		        g.created_at, g.updated_at, g.is_active,
 		        (SELECT COUNT(*) FROM schedule_entries e
 		         WHERE e.revision_id = g.primary_revision_id),
@@ -1040,7 +1132,6 @@ func (s *Store) ListCycleSummaries(ctx context.Context) ([]domain.CycleSummary, 
 		)
 		if err := rows.Scan(
 			&cycle.GroupID,
-			&cycle.PrimaryRevisionID,
 			&cycle.Title,
 			&cycle.Timezone,
 			&published,

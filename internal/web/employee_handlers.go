@@ -18,46 +18,80 @@ import (
 
 type employeePageData struct {
 	pageData
-	GroupID            int64
-	PrimaryRevisionID  int64
-	SelectedRevisionID int64
-	MonthTitle         string
-	TodayDate          string
-	CycleOptions       []employeeCycleOption
-	PostOptions        []employeePostOption
-	ConfusingPosts     []string
-	HasSchedule        bool
+	GroupID      int64
+	MonthTitle   string
+	TodayDate    string
+	Segments     []employeeSegmentView
+	SegmentsJSON string
+	HasSchedule  bool
 }
 
-type employeeCycleOption struct {
-	RevisionID int64
-	Title      string
-	IsPrimary  bool
+type employeeSegmentView struct {
+	Number         int
+	RevisionID     int64
+	Title          string
+	StartDay       int
+	EndDay         int
+	Posts          []employeePostOption
+	ConfusingPosts []string
+}
+
+type employeeSegmentData struct {
+	Number         int                  `json:"number"`
+	RevisionID     int64                `json:"revisionId"`
+	Title          string               `json:"title"`
+	StartDay       int                  `json:"startDay"`
+	EndDay         int                  `json:"endDay"`
+	Posts          []employeePostOption `json:"posts"`
+	ConfusingPosts []string             `json:"confusingPosts"`
 }
 
 type employeePostOption struct {
-	Post  string
-	Label string
+	Post  string `json:"post"`
+	Label string `json:"label"`
 }
 
 type previewRequest struct {
-	RevisionID int64  `json:"revisionId"`
-	AnchorDate string `json:"anchorDate"`
-	Post       string `json:"post"`
+	Anchors    []previewAnchor `json:"anchors"`
+	RevisionID int64           `json:"revisionId"`
+	AnchorDate string          `json:"anchorDate"`
+	Post       string          `json:"post"`
+}
+
+type previewAnchor struct {
+	RevisionID      int64  `json:"revisionId"`
+	AnchorDate      string `json:"anchorDate"`
+	Post            string `json:"post"`
+	RevisionIDSnake int64  `json:"revision_id,omitempty"`
+	AnchorDateSnake string `json:"anchor_date,omitempty"`
+}
+
+func (a previewAnchor) normalized() previewAnchor {
+	if a.RevisionID == 0 {
+		a.RevisionID = a.RevisionIDSnake
+	}
+	if a.AnchorDate == "" {
+		a.AnchorDate = a.AnchorDateSnake
+	}
+	return a
+}
+
+func normalizePreviewAnchors(anchors []previewAnchor) []previewAnchor {
+	normalized := make([]previewAnchor, 0, len(anchors))
+	for _, anchor := range anchors {
+		normalized = append(normalized, anchor.normalized())
+	}
+	return normalized
 }
 
 type previewResponse struct {
-	RevisionID        int64             `json:"revisionId"`
-	PrimaryRevisionID int64             `json:"primaryRevisionId"`
-	Phase             int               `json:"phase"`
-	Year              int               `json:"year,omitempty"`
-	Month             int               `json:"month,omitempty"`
-	MonthTitle        string            `json:"monthTitle,omitempty"`
-	FirstWeekday      int               `json:"firstWeekday,omitempty"`
-	Days              []previewDay      `json:"days,omitempty"`
-	Cycles            []previewCycle    `json:"cycles,omitempty"`
-	Conflicts         []previewConflict `json:"conflicts,omitempty"`
-	CopyText          string            `json:"copyText,omitempty"`
+	Year         int              `json:"year,omitempty"`
+	Month        int              `json:"month,omitempty"`
+	MonthTitle   string           `json:"monthTitle,omitempty"`
+	FirstWeekday int              `json:"firstWeekday,omitempty"`
+	Days         []previewDay     `json:"days,omitempty"`
+	Segments     []previewSegment `json:"segments,omitempty"`
+	CopyText     string           `json:"copyText,omitempty"`
 }
 
 type previewDay struct {
@@ -66,23 +100,15 @@ type previewDay struct {
 	Post  string `json:"post,omitempty"`
 }
 
-type previewCycle struct {
+type previewSegment struct {
 	RevisionID int64        `json:"revisionId"`
 	Title      string       `json:"title"`
-	IsPrimary  bool         `json:"isPrimary"`
+	StartDay   int          `json:"startDay"`
+	EndDay     int          `json:"endDay"`
+	AnchorDate string       `json:"anchorDate"`
+	Post       string       `json:"post"`
+	Phase      int          `json:"phase"`
 	Days       []previewDay `json:"days"`
-}
-
-type previewConflict struct {
-	Day    int            `json:"day"`
-	Values []previewValue `json:"values"`
-}
-
-type previewValue struct {
-	RevisionID int64  `json:"revisionId"`
-	Title      string `json:"title"`
-	Label      string `json:"label"`
-	IsPrimary  bool   `json:"isPrimary"`
 }
 
 const maximumExportEditsLength = 4096
@@ -158,34 +184,38 @@ func (s *Server) handleEmployeePage(w http.ResponseWriter, r *http.Request) {
 	today := s.now().In(location)
 	data.HasSchedule = true
 	data.GroupID = current.GroupID
-	data.PrimaryRevisionID = current.PrimaryRevisionID
 	data.MonthTitle = today.Format("2006年1月")
 	data.Title = data.MonthTitle + "考勤预览"
 	data.TodayDate = today.Format(time.DateOnly)
-	data.SelectedRevisionID = current.PrimaryRevisionID
-	for _, segment := range current.Segments {
-		option := employeeCycleOption{
-			RevisionID: segment.RevisionID,
-			Title:      segment.Title,
-			IsPrimary:  segment.RevisionID == current.PrimaryRevisionID,
-		}
-		data.CycleOptions = append(data.CycleOptions, option)
+
+	segmentData := make([]employeeSegmentData, 0, len(current.Segments))
+	for index, segment := range current.Segments {
+		posts, confusing := buildEmployeePostOptions(segment.Schedule)
+		data.Segments = append(data.Segments, employeeSegmentView{
+			Number:         index + 1,
+			RevisionID:     segment.RevisionID,
+			Title:          segment.Title,
+			StartDay:       segment.StartDay,
+			EndDay:         segment.EndDay,
+			Posts:          posts,
+			ConfusingPosts: confusing,
+		})
+		segmentData = append(segmentData, employeeSegmentData{
+			Number:         index + 1,
+			RevisionID:     segment.RevisionID,
+			Title:          segment.Title,
+			StartDay:       segment.StartDay,
+			EndDay:         segment.EndDay,
+			Posts:          posts,
+			ConfusingPosts: confusing,
+		})
 	}
-	if requested, parseErr := strconv.ParseInt(r.URL.Query().Get("cycle"), 10, 64); parseErr == nil {
-		for _, option := range data.CycleOptions {
-			if option.RevisionID == requested {
-				data.SelectedRevisionID = requested
-				break
-			}
-		}
+	encodedSegments, err := json.Marshal(segmentData)
+	if err != nil {
+		internalError(s.logger, w, r, err)
+		return
 	}
-	for _, segment := range current.Segments {
-		if segment.RevisionID != data.SelectedRevisionID {
-			continue
-		}
-		data.PostOptions, data.ConfusingPosts = buildEmployeePostOptions(segment.Schedule)
-		break
-	}
+	data.SegmentsJSON = string(encodedSegments)
 
 	s.render(w, http.StatusOK, "employee.html", data)
 }
@@ -237,6 +267,51 @@ func buildEmployeePostOptions(
 	return options, confusing
 }
 
+func previewAnchorInputs(
+	current domain.ScheduleTimeline,
+	anchors []previewAnchor,
+) ([]schedule.AnchorInput, error) {
+	inputs := make([]schedule.AnchorInput, 0, len(anchors))
+	for _, anchor := range anchors {
+		anchor = anchor.normalized()
+		anchorDate, err := schedule.ParseAnchorDate(
+			strings.TrimSpace(anchor.AnchorDate),
+			current.Timezone,
+		)
+		if err != nil {
+			return nil, errors.New("上班日期格式不正确")
+		}
+		inputs = append(inputs, schedule.AnchorInput{
+			RevisionID: anchor.RevisionID,
+			AnchorDate: anchorDate,
+			Post:       strings.TrimSpace(anchor.Post),
+		})
+	}
+	return inputs, nil
+}
+
+func anchorErrorMessage(err error) string {
+	message := err.Error()
+	switch {
+	case strings.Contains(message, "requires an anchor"):
+		return "请完成每个周期分段的定位"
+	case strings.Contains(message, "duplicate anchor"):
+		return "每个周期分段只能定位一次"
+	case strings.Contains(message, "does not belong"):
+		return "定位周期不属于当前周期组，请刷新后重试"
+	case strings.Contains(message, "must be in the current month"):
+		return "定位日期必须在当前月内"
+	case strings.Contains(message, "must be between day"):
+		return "定位日期必须在管理员设置的周期时限内"
+	case strings.Contains(message, "post does not belong"):
+		return "该岗位不属于所选周期，请重新选择"
+	case strings.Contains(message, "post identifies more than one"):
+		return "该岗位无法唯一定位，请重新选择"
+	default:
+		return message
+	}
+}
+
 func (s *Server) handlePreview(w http.ResponseWriter, r *http.Request) {
 	session, _ := currentSession(r.Context())
 	if !s.verifySessionCSRF(r, session) {
@@ -249,6 +324,19 @@ func (s *Server) handlePreview(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "请求格式不正确")
 		return
 	}
+	if len(request.Anchors) == 0 && request.RevisionID > 0 &&
+		request.AnchorDate != "" && request.Post != "" {
+		request.Anchors = []previewAnchor{{
+			RevisionID: request.RevisionID,
+			AnchorDate: request.AnchorDate,
+			Post:       request.Post,
+		}}
+	}
+	if len(request.Anchors) == 0 {
+		writeJSONError(w, http.StatusUnprocessableEntity, "请完成每个周期分段的定位")
+		return
+	}
+	request.Anchors = normalizePreviewAnchors(request.Anchors)
 
 	current, err := s.store.TimelineByOwnerRevision(r.Context(), session.ScheduleGroupID)
 	if errors.Is(err, store.ErrNotFound) {
@@ -259,32 +347,21 @@ func (s *Server) handlePreview(w http.ResponseWriter, r *http.Request) {
 		internalError(s.logger, w, r, err)
 		return
 	}
-	anchorDate, err := schedule.ParseAnchorDate(request.AnchorDate, current.Timezone)
-	if err != nil {
-		writeJSONError(w, http.StatusUnprocessableEntity, "上班日期格式不正确")
-		return
-	}
 
-	phase, err := schedule.ResolveTimelinePhase(
-		current,
-		request.RevisionID,
-		request.Post,
-		anchorDate,
-	)
-	if err != nil {
-		writeJSONError(w, http.StatusUnprocessableEntity, "该岗位无法唯一定位，请重新选择")
-		return
-	}
-
-	attendance, err := schedule.CalculateParallelGroupMonth(
-		current,
-		request.RevisionID,
-		anchorDate,
-		phase,
-		s.now(),
-	)
+	inputs, err := previewAnchorInputs(current, request.Anchors)
 	if err != nil {
 		writeJSONError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	resolved, err := schedule.ResolveTimelineAnchors(current, inputs, s.now())
+	if err != nil {
+		writeJSONError(w, http.StatusUnprocessableEntity, anchorErrorMessage(err))
+		return
+	}
+
+	attendance, err := schedule.CalculateSegmentGroupMonth(current, resolved, s.now())
+	if err != nil {
+		writeJSONError(w, http.StatusUnprocessableEntity, anchorErrorMessage(err))
 		return
 	}
 
@@ -298,52 +375,41 @@ func (s *Server) handlePreview(w http.ResponseWriter, r *http.Request) {
 		}
 		copyCells[index] = string(day.Label)
 	}
-	cycles := make([]previewCycle, len(attendance.Cycles))
-	for cycleIndex, cycle := range attendance.Cycles {
-		cycleDays := make([]previewDay, len(cycle.Days))
-		for dayIndex, day := range cycle.Days {
-			cycleDays[dayIndex] = previewDay{
+
+	postByRevision := make(map[int64]string, len(request.Anchors))
+	for _, anchor := range request.Anchors {
+		postByRevision[anchor.RevisionID] = strings.TrimSpace(anchor.Post)
+	}
+	segments := make([]previewSegment, len(attendance.Segments))
+	for segmentIndex, segment := range attendance.Segments {
+		segmentDays := make([]previewDay, len(segment.Days))
+		for dayIndex, day := range segment.Days {
+			segmentDays[dayIndex] = previewDay{
 				Day:   day.Day,
 				Label: string(day.Label),
 				Post:  day.PostText,
 			}
 		}
-		cycles[cycleIndex] = previewCycle{
-			RevisionID: cycle.RevisionID,
-			Title:      cycle.Title,
-			IsPrimary:  cycle.IsPrimary,
-			Days:       cycleDays,
-		}
-	}
-	conflicts := make([]previewConflict, len(attendance.Conflicts))
-	for conflictIndex, conflict := range attendance.Conflicts {
-		values := make([]previewValue, len(conflict.Values))
-		for valueIndex, value := range conflict.Values {
-			values[valueIndex] = previewValue{
-				RevisionID: value.RevisionID,
-				Title:      value.Title,
-				Label:      string(value.Label),
-				IsPrimary:  value.IsPrimary,
-			}
-		}
-		conflicts[conflictIndex] = previewConflict{
-			Day:    conflict.Day,
-			Values: values,
+		segments[segmentIndex] = previewSegment{
+			RevisionID: segment.RevisionID,
+			Title:      segment.Title,
+			StartDay:   segment.StartDay,
+			EndDay:     segment.EndDay,
+			AnchorDate: segment.AnchorDate.Format(time.DateOnly),
+			Post:       postByRevision[segment.RevisionID],
+			Phase:      segment.AnchorPhase,
+			Days:       segmentDays,
 		}
 	}
 
 	writeJSON(w, http.StatusOK, previewResponse{
-		RevisionID:        request.RevisionID,
-		PrimaryRevisionID: attendance.PrimaryRevisionID,
-		Phase:             phase,
-		Year:              attendance.Year,
-		Month:             int(attendance.Month),
-		MonthTitle:        time.Date(attendance.Year, attendance.Month, 1, 0, 0, 0, 0, time.UTC).Format("2006年1月"),
-		FirstWeekday:      int(attendance.FirstWeekday),
-		Days:              days,
-		Cycles:            cycles,
-		Conflicts:         conflicts,
-		CopyText:          strings.Join(copyCells, "\t"),
+		Year:         attendance.Year,
+		Month:        int(attendance.Month),
+		MonthTitle:   time.Date(attendance.Year, attendance.Month, 1, 0, 0, 0, 0, time.UTC).Format("2006年1月"),
+		FirstWeekday: int(attendance.FirstWeekday),
+		Days:         days,
+		Segments:     segments,
+		CopyText:     strings.Join(copyCells, "\t"),
 	})
 }
 
@@ -368,46 +434,38 @@ func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	phaseValue := strings.TrimSpace(r.FormValue("phase"))
-	var phase int
-	if phaseValue == "" {
-		s.renderError(w, r, http.StatusUnprocessableEntity, "锚点位置不正确，请重新定位")
-		return
+	var attendance domain.MergedMonthAttendance
+	rawAnchors := strings.TrimSpace(r.FormValue("anchors"))
+	if rawAnchors != "" {
+		var anchors []previewAnchor
+		if err := json.Unmarshal([]byte(rawAnchors), &anchors); err != nil || len(anchors) == 0 {
+			s.renderError(w, r, http.StatusUnprocessableEntity, "定位信息格式不正确，请重新定位")
+			return
+		}
+		anchors = normalizePreviewAnchors(anchors)
+		inputs, err := previewAnchorInputs(current, anchors)
+		if err != nil {
+			s.renderError(w, r, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+		resolved, err := schedule.ResolveTimelineAnchors(current, inputs, s.now())
+		if err != nil {
+			s.renderError(w, r, http.StatusUnprocessableEntity, anchorErrorMessage(err))
+			return
+		}
+		attendance, err = schedule.CalculateSegmentGroupMonth(current, resolved, s.now())
+		if err != nil {
+			s.renderError(w, r, http.StatusUnprocessableEntity, anchorErrorMessage(err))
+			return
+		}
 	} else {
-		phase, err = strconv.Atoi(phaseValue)
-		if err != nil || phase < 0 {
-			s.renderError(w, r, http.StatusUnprocessableEntity, "锚点位置不正确，请重新定位")
+		attendance, err = s.legacySingleAnchorMonth(r, current)
+		if err != nil {
+			s.renderError(w, r, http.StatusUnprocessableEntity, err.Error())
 			return
 		}
 	}
 
-	anchorDate, err := schedule.ParseAnchorDate(r.FormValue("anchor_date"), current.Timezone)
-	if err != nil {
-		s.renderError(w, r, http.StatusUnprocessableEntity, "上班日期格式不正确")
-		return
-	}
-
-	anchorRevisionID, err := strconv.ParseInt(
-		strings.TrimSpace(r.FormValue("anchor_revision_id")),
-		10,
-		64,
-	)
-	if err != nil || anchorRevisionID <= 0 {
-		s.renderError(w, r, http.StatusUnprocessableEntity, "定位周期不正确，请重新定位")
-		return
-	}
-
-	attendance, err := schedule.CalculateParallelGroupMonth(
-		current,
-		anchorRevisionID,
-		anchorDate,
-		phase,
-		s.now(),
-	)
-	if err != nil {
-		s.renderError(w, r, http.StatusUnprocessableEntity, err.Error())
-		return
-	}
 	if err := applyAttendanceEdits(&attendance.MonthAttendance, r.FormValue("edits")); err != nil {
 		s.renderError(w, r, http.StatusUnprocessableEntity, "编辑后的班次格式不正确，请刷新后重试")
 		return
@@ -453,4 +511,43 @@ func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
 	if _, err := w.Write(workbook); err != nil {
 		s.logger.WarnContext(r.Context(), "streaming workbook failed", "error", err)
 	}
+}
+
+// legacySingleAnchorMonth keeps old single-segment forms (phase + date) working.
+func (s *Server) legacySingleAnchorMonth(
+	r *http.Request,
+	current domain.ScheduleTimeline,
+) (domain.MergedMonthAttendance, error) {
+	if len(current.Segments) != 1 {
+		return domain.MergedMonthAttendance{}, errors.New("班表已更新，请刷新页面后重新定位")
+	}
+	phase, err := strconv.Atoi(strings.TrimSpace(r.FormValue("phase")))
+	if err != nil || phase < 0 {
+		return domain.MergedMonthAttendance{}, errors.New("锚点位置不正确，请重新定位")
+	}
+	anchorDate, err := schedule.ParseAnchorDate(r.FormValue("anchor_date"), current.Timezone)
+	if err != nil {
+		return domain.MergedMonthAttendance{}, errors.New("上班日期格式不正确")
+	}
+	anchorRevisionID, err := strconv.ParseInt(
+		strings.TrimSpace(r.FormValue("anchor_revision_id")),
+		10,
+		64,
+	)
+	if err != nil || anchorRevisionID != current.Segments[0].RevisionID {
+		return domain.MergedMonthAttendance{}, errors.New("定位周期不正确，请重新定位")
+	}
+	attendance, err := schedule.CalculateSegmentGroupMonth(
+		current,
+		[]domain.TimelineAnchor{{
+			RevisionID: anchorRevisionID,
+			AnchorDate: anchorDate,
+			Phase:      phase,
+		}},
+		s.now(),
+	)
+	if err != nil {
+		return domain.MergedMonthAttendance{}, errors.New(anchorErrorMessage(err))
+	}
+	return attendance, nil
 }

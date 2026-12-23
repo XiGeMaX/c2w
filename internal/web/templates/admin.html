@@ -92,7 +92,7 @@
             <span class="surface-badge">SLOOP</span>
           </header>
           <p class="surface-description">
-            每行粘贴一个分享链接。下一步指定主周期并生成访问码。
+            每行粘贴一个分享链接。下一步划分每个周期的月份日期区间并生成访问码。
           </p>
           <form method="post" action="/admin/schedule/preview" class="stack-form publish-intake">
             <input type="hidden" name="_csrf" value="{{.CSRFToken}}">
@@ -172,7 +172,7 @@
                     </span>
                   </div>
                   <p class="cycle-kicker">周期组 {{.GroupID}} · {{.Timezone}}</p>
-                  <p class="cycle-meta">{{.MemberCount}} 个周期 · 主周期 {{.PhaseCount}} 项 · 同日并行计算</p>
+                  <p class="cycle-meta">{{.MemberCount}} 个周期 · 按月份日期分段轮转</p>
                 </div>
 
                 <dl class="cycle-stats">
@@ -214,10 +214,10 @@
                       id="cycle-update-{{.GroupID}}"
                       name="share"
                       rows="3"
-                      placeholder="可留空只调整主周期；每行一个追加周期"
+                      placeholder="可留空只调整日期分段；每行一个追加周期"
                       spellcheck="false"
                     ></textarea>
-                    <button class="secondary-button" type="submit">查看周期组 / 调整主周期</button>
+                    <button class="secondary-button" type="submit">查看周期组 / 调整日期分段</button>
                   </form>
 
                   <form method="post" action="/admin/cycles/{{.GroupID}}/rename" class="stack-form">

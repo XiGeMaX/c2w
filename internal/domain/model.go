@@ -76,28 +76,47 @@ type Schedule struct {
 	Entries      []Entry
 }
 
-// TimelineSegment is one independently calculated immutable cycle in a group.
+// MaxTimelineSegments is the maximum number of date segments in one cycle group.
+const MaxTimelineSegments = 5
+
+// TotalMonthDays is the canonical inclusive day range a group must cover.
+const TotalMonthDays = 31
+
+// TimelineSegment is one immutable cycle assigned to a contiguous day-of-month
+// range inside a cycle group. StartDay and EndDay are inclusive day-of-month
+// values; the month's actual length clamps the final segment at calculation time.
 type TimelineSegment struct {
 	RevisionID int64
 	Sequence   int
 	Title      string
+	StartDay   int
+	EndDay     int
 	Schedule   Schedule
 }
 
-// ScheduleTimeline is a set of parallel cycles behind one access code. Every
-// cycle is calculated from day one through the end of the current month.
+// ScheduleTimeline is a month partition behind one access code. Each segment
+// owns a contiguous day range and is located independently by the employee.
 type ScheduleTimeline struct {
-	GroupID           int64
-	Title             string
-	Timezone          string
-	PrimaryRevisionID int64
-	Active            bool
-	Segments          []TimelineSegment
+	GroupID  int64
+	Title    string
+	Timezone string
+	Active   bool
+	Segments []TimelineSegment
 }
 
-// TimelineSegmentPlan is one new immutable schedule to append to a group.
+// TimelineSegmentPlan is one immutable schedule assigned to a date range when
+// creating or updating a cycle group.
 type TimelineSegmentPlan struct {
 	Schedule Schedule
+	StartDay int
+	EndDay   int
+}
+
+// TimelineAnchor is one located day and phase inside a group segment.
+type TimelineAnchor struct {
+	RevisionID int64
+	AnchorDate time.Time
+	Phase      int
 }
 
 // AdminAccount is the single configured administrator login.
@@ -134,19 +153,18 @@ type AccessCodeRecord struct {
 
 // CycleSummary is one published cycle and its access-code statistics.
 type CycleSummary struct {
-	GroupID           int64
-	PrimaryRevisionID int64
-	Title             string
-	Timezone          string
-	PhaseCount        int
-	PublishedAt       time.Time
-	UpdatedAt         time.Time
-	Active            bool
-	CodeVersion       int64
-	GenerationCount   int64
-	UseCount          int64
-	LastUsedAt        *time.Time
-	MemberCount       int
+	GroupID         int64
+	Title           string
+	Timezone        string
+	PhaseCount      int
+	PublishedAt     time.Time
+	UpdatedAt       time.Time
+	Active          bool
+	CodeVersion     int64
+	GenerationCount int64
+	UseCount        int64
+	LastUsedAt      *time.Time
+	MemberCount     int
 }
 
 // CycleGroupStatistics is the aggregate view used by the MCP overview tool.
@@ -174,35 +192,23 @@ type MonthAttendance struct {
 	Days         []DayAttendance
 }
 
-// CycleMonthAttendance is one parallel cycle's full current-month result.
-type CycleMonthAttendance struct {
-	RevisionID int64
-	Title      string
-	IsPrimary  bool
-	Days       []DayAttendance
+// SegmentMonthAttendance is one date segment's contribution to the month.
+type SegmentMonthAttendance struct {
+	RevisionID  int64
+	Sequence    int
+	Title       string
+	StartDay    int
+	EndDay      int
+	AnchorDate  time.Time
+	AnchorPhase int
+	Days        []DayAttendance
 }
 
-// MergedMonthAttendance combines parallel cycles. Days always use the primary
-// cycle; Conflicts lists dates where any secondary cycle produced another label.
+// MergedMonthAttendance combines independently located date segments into one
+// calendar month.
 type MergedMonthAttendance struct {
 	MonthAttendance
-	PrimaryRevisionID int64
-	Cycles            []CycleMonthAttendance
-	Conflicts         []AttendanceConflict
-}
-
-// AttendanceConflict describes one day where parallel cycles disagree.
-type AttendanceConflict struct {
-	Day    int
-	Values []CycleDayValue
-}
-
-// CycleDayValue is one cycle's result on a conflicting day.
-type CycleDayValue struct {
-	RevisionID int64
-	Title      string
-	Label      ExportLabel
-	IsPrimary  bool
+	Segments []SegmentMonthAttendance
 }
 
 // AuditEntry is one persisted administrative action.

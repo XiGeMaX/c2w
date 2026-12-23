@@ -14,27 +14,27 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-const maximumCycleGroupMembers = 32
+const maximumCycleGroupMembers = domain.MaxTimelineSegments
 
 func (s *Service) addAdvancedTools(server *mcp.Server) {
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "attendance_preview_cycle_shares",
 		Title:       "预览待创建周期",
-		Description: "Parse one to 32 Sloop shares without writing data. Review timezone, inferred labels, posts, and validation issues before creating or appending cycles.",
+		Description: "Parse one to 5 Sloop shares without writing data. Review timezone, inferred labels, posts, and validation issues before creating or appending cycles.",
 		Annotations: readOnlyAnnotations("预览待创建周期"),
 	}, s.previewCycleShares)
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "attendance_create_cycle_group",
 		Title:       "创建周期组",
-		Description: "Create a cycle group from one to 32 Sloop shares. Use a stable idempotency_key. Read guides/agent-cycle-creation.md first.",
+		Description: "Create a cycle group from one to 5 Sloop shares and assign each cycle a day-of-month segment. Without start_day/end_day the 31-day month is split evenly. Use a stable idempotency_key. Read guides/agent-cycle-creation.md first.",
 		Annotations: additiveAnnotations("创建周期组", true),
 	}, s.createCycleGroup)
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "attendance_append_cycles",
 		Title:       "追加不可变周期",
-		Description: "Append one or more immutable cycles to an existing group without changing existing members. Use a stable idempotency_key.",
+		Description: "Append immutable cycles to an existing group; the tail date ranges are re-split evenly so every segment stays contiguous. Use a stable idempotency_key.",
 		Annotations: additiveAnnotations("追加不可变周期", true),
 	}, s.appendCycles)
 }
@@ -71,7 +71,7 @@ func (s *Service) addFullTools(server *mcp.Server) {
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "attendance_delete_cycle",
 		Title:       "删除组内周期",
-		Description: "Delete one immutable member cycle. The group must retain at least one cycle; deleting the primary promotes a replacement.",
+		Description: "Delete one immutable member cycle. The group must retain at least one cycle; its date range is absorbed by the previous segment, or by the next segment when deleting the first.",
 		Annotations: destructiveAnnotations("删除组内周期", true),
 	}, s.deleteCycle)
 
@@ -119,13 +119,7 @@ func (s *Service) createCycleGroup(
 	if len(input.Cycles) == 0 || len(input.Cycles) > maximumCycleGroupMembers {
 		return nil, mutationGroupOutput{}, toolError(
 			"INVALID_ARGUMENT",
-			"cycles must contain between 1 and 32 items",
-		)
-	}
-	if input.PrimaryIndex < 0 || input.PrimaryIndex >= len(input.Cycles) {
-		return nil, mutationGroupOutput{}, toolError(
-			"INVALID_ARGUMENT",
-			"primary_index must point to one submitted cycle",
+			"cycles must contain between 1 and 5 items",
 		)
 	}
 	if err := schedule.ValidateAccessCode(input.AccessCode); err != nil {
@@ -146,6 +140,14 @@ func (s *Service) createCycleGroup(
 			if err != nil {
 				return mutationGroupOutput{}, err
 			}
+			ranges, err := initialCycleRanges(input.Cycles)
+			if err != nil {
+				return mutationGroupOutput{}, err
+			}
+			for index := range plans {
+				plans[index].StartDay = ranges[index].StartDay
+				plans[index].EndDay = ranges[index].EndDay
+			}
 			codeHash, err := auth.HashPassword(strings.TrimSpace(input.AccessCode))
 			if err != nil {
 				return mutationGroupOutput{}, toolError("INTERNAL", "failed to protect the access code")
@@ -155,7 +157,6 @@ func (s *Service) createCycleGroup(
 				title,
 				timezone,
 				plans,
-				input.PrimaryIndex,
 				codeHash,
 				auth.HashToken(strings.TrimSpace(input.AccessCode)),
 			)
@@ -184,8 +185,19 @@ func (s *Service) appendCycles(
 	if len(input.Cycles) == 0 || len(input.Cycles) > maximumCycleGroupMembers {
 		return nil, mutationGroupOutput{}, toolError(
 			"INVALID_ARGUMENT",
-			"cycles must contain between 1 and 32 items",
+			"cycles must contain between 1 and 5 items",
 		)
+	}
+	for index, cycle := range input.Cycles {
+		if cycle.StartDay != 0 || cycle.EndDay != 0 {
+			return nil, mutationGroupOutput{}, toolError(
+				"INVALID_ARGUMENT",
+				fmt.Sprintf(
+					"cycle %d: start_day/end_day are only supported when creating a group; appending re-splits the tail ranges",
+					index+1,
+				),
+			)
+		}
 	}
 	output, err := runIdempotent(
 		ctx,
@@ -201,19 +213,38 @@ func (s *Service) appendCycles(
 			if len(existing.Segments)+len(input.Cycles) > maximumCycleGroupMembers {
 				return mutationGroupOutput{}, toolError(
 					"INVALID_ARGUMENT",
-					"a cycle group cannot contain more than 32 cycles",
+					"a cycle group cannot contain more than 5 cycles",
 				)
 			}
-			plans, _, err := buildCyclePlans(input.Cycles, existing.Timezone)
+			addedPlans, _, err := buildCyclePlans(input.Cycles, existing.Timezone)
 			if err != nil {
 				return mutationGroupOutput{}, err
 			}
-
-			primarySequence, err := resolvePrimarySequence(existing, input.PrimarySequence)
+			ranges, err := schedule.DistributeDayRanges(
+				existing.Segments,
+				len(input.Cycles),
+			)
 			if err != nil {
-				return mutationGroupOutput{}, err
+				return mutationGroupOutput{}, toolError(
+					"INVALID_ARGUMENT",
+					err.Error(),
+				)
 			}
-			group, err := s.store.UpdateTimeline(ctx, input.GroupID, plans, primarySequence)
+			plans := make([]domain.TimelineSegmentPlan, 0, len(ranges))
+			for index, segment := range existing.Segments {
+				plans = append(plans, domain.TimelineSegmentPlan{
+					Schedule: segment.Schedule,
+					StartDay: ranges[index].StartDay,
+					EndDay:   ranges[index].EndDay,
+				})
+			}
+			for offset, addedPlan := range addedPlans {
+				rng := ranges[len(existing.Segments)+offset]
+				addedPlan.StartDay = rng.StartDay
+				addedPlan.EndDay = rng.EndDay
+				plans = append(plans, addedPlan)
+			}
+			group, err := s.store.UpdateTimeline(ctx, input.GroupID, plans)
 			if err != nil {
 				return mutationGroupOutput{}, mapStoreError(err, "appending cycles")
 			}
@@ -265,6 +296,43 @@ func buildCyclePlans(
 		plans = append(plans, domain.TimelineSegmentPlan{Schedule: current})
 	}
 	return plans, timezone, nil
+}
+
+func initialCycleRanges(cycles []cycleInput) ([]schedule.DayRange, error) {
+	provided := 0
+	for _, cycle := range cycles {
+		if cycle.StartDay != 0 || cycle.EndDay != 0 {
+			provided++
+		}
+	}
+	if provided == 0 {
+		ranges, err := schedule.DefaultDayRanges(len(cycles))
+		if err != nil {
+			return nil, toolError("INVALID_ARGUMENT", err.Error())
+		}
+		return ranges, nil
+	}
+	if provided != len(cycles) {
+		return nil, toolError(
+			"INVALID_ARGUMENT",
+			"either every cycle or no cycle must provide start_day and end_day",
+		)
+	}
+	ranges := make([]schedule.DayRange, 0, len(cycles))
+	for index, cycle := range cycles {
+		if cycle.StartDay < 1 || cycle.EndDay > domain.TotalMonthDays ||
+			cycle.StartDay > cycle.EndDay {
+			return nil, toolError(
+				"INVALID_ARGUMENT",
+				fmt.Sprintf("cycle %d has an invalid start_day/end_day range", index+1),
+			)
+		}
+		ranges = append(ranges, schedule.DayRange{
+			StartDay: cycle.StartDay,
+			EndDay:   cycle.EndDay,
+		})
+	}
+	return ranges, nil
 }
 
 func buildCycleSchedule(spec cycleInput) (domain.Schedule, error) {
@@ -321,28 +389,6 @@ func buildCycleSchedule(spec cycleInput) (domain.Schedule, error) {
 		return domain.Schedule{}, err
 	}
 	return current, nil
-}
-
-func resolvePrimarySequence(
-	group domain.ScheduleTimeline,
-	requested *int,
-) (int, error) {
-	total := len(group.Segments)
-	if requested == nil {
-		for index, segment := range group.Segments {
-			if segment.RevisionID == group.PrimaryRevisionID {
-				return index, nil
-			}
-		}
-		return 0, toolError("INTERNAL", "current primary cycle is missing from the group")
-	}
-	if *requested < 0 || *requested >= total {
-		return 0, toolError(
-			"INVALID_ARGUMENT",
-			"primary_sequence must point to an existing group member",
-		)
-	}
-	return *requested, nil
 }
 
 func (s *Service) renameCycleGroup(

@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	schemaVersion = 7
+	schemaVersion = 8
 	driverName    = "sqlite"
 )
 
@@ -428,6 +428,7 @@ func (s *Store) initialize(ctx context.Context) error {
 		"migrations/005_timelines.sql",
 		"migrations/006_parallel_groups.sql",
 		"migrations/007_mcp.sql",
+		"migrations/008_segmented_cycles.sql",
 	}
 	for targetVersion := version + 1; targetVersion <= schemaVersion; targetVersion++ {
 		sqlBytes, err := fs.ReadFile(migrationFS, migrations[targetVersion-1])
