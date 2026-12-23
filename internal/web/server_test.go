@@ -1692,6 +1692,142 @@ func segmentedTestSchedule(
 	}
 }
 
+func TestAdminEditsCycleNamesFromPreview(t *testing.T) {
+	t.Parallel()
+
+	server, persistence, client := newTestServer(t)
+	defer server.Close()
+	loginAsAdmin(t, client, server.URL)
+	csrfToken := sessionCSRF(t, client, persistence, server.URL)
+	token := makeTestShare(t)
+
+	response, err := client.PostForm(server.URL+"/admin/schedule/preview", url.Values{
+		"_csrf": {csrfToken},
+		"share": {token},
+	})
+	if err != nil {
+		t.Fatalf("POST preview error = %v", err)
+	}
+	body, err := io.ReadAll(response.Body)
+	response.Body.Close()
+	if err != nil {
+		t.Fatalf("reading preview: %v", err)
+	}
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("preview status = %d, body = %s", response.StatusCode, body)
+	}
+	if !strings.Contains(string(body), `name="cycle_title_0"`) {
+		t.Fatalf("preview is missing per-cycle name input: %s", body)
+	}
+	if strings.Contains(string(body), `name="timeline_title"`) {
+		t.Fatalf("preview still exposes group name editing: %s", body)
+	}
+
+	response, err = client.PostForm(server.URL+"/admin/schedule/publish", url.Values{
+		"_csrf":         {csrfToken},
+		"timeline_id":   {"0"},
+		"cycle_count":   {"1"},
+		"share_token_0": {token},
+		"revision_0":    {"0"},
+		"cycle_title_0": {"夜班周期"},
+		"start_day_0":   {"1"},
+		"end_day_0":     {"31"},
+		"access_code":   {"NAMECODE1"},
+		"export_0_0":    {"白班"},
+		"post_0_0":      {"北闸"},
+	})
+	if err != nil {
+		t.Fatalf("POST publish error = %v", err)
+	}
+	body, err = io.ReadAll(response.Body)
+	response.Body.Close()
+	if err != nil {
+		t.Fatalf("reading publish response: %v", err)
+	}
+	if response.StatusCode != http.StatusOK || response.Request.URL.Path != "/admin" {
+		t.Fatalf("publish path = %q status = %d body = %s",
+			response.Request.URL.Path, response.StatusCode, body)
+	}
+
+	summaries, err := persistence.ListCycleSummaries(context.Background())
+	if err != nil {
+		t.Fatalf("ListCycleSummaries() error = %v", err)
+	}
+	if len(summaries) != 1 || summaries[0].Title != "合并周期" {
+		t.Fatalf("published group summaries = %#v", summaries)
+	}
+	timeline, err := persistence.TimelineByOwnerRevision(context.Background(), summaries[0].GroupID)
+	if err != nil {
+		t.Fatalf("TimelineByOwnerRevision() error = %v", err)
+	}
+	if timeline.Segments[0].Title != "夜班周期" {
+		t.Fatalf("published segment title = %q", timeline.Segments[0].Title)
+	}
+	revisionID := timeline.Segments[0].RevisionID
+
+	response, err = client.PostForm(server.URL+"/admin/schedule/preview", url.Values{
+		"_csrf":       {csrfToken},
+		"timeline_id": {formatID(summaries[0].GroupID)},
+	})
+	if err != nil {
+		t.Fatalf("POST existing preview error = %v", err)
+	}
+	body, err = io.ReadAll(response.Body)
+	response.Body.Close()
+	if err != nil {
+		t.Fatalf("reading existing preview: %v", err)
+	}
+	if response.StatusCode != http.StatusOK ||
+		!strings.Contains(string(body), `name="cycle_title_0"`) ||
+		!strings.Contains(string(body), `value="夜班周期"`) ||
+		strings.Contains(string(body), `name="timeline_title"`) {
+		t.Fatalf("existing preview status = %d body = %s", response.StatusCode, body)
+	}
+
+	response, err = client.PostForm(server.URL+"/admin/schedule/publish", url.Values{
+		"_csrf":          {csrfToken},
+		"timeline_id":    {formatID(summaries[0].GroupID)},
+		"cycle_count":    {"1"},
+		"revision_0":     {formatID(revisionID)},
+		"cycle_title_0":  {"更新后的周期名"},
+		"start_day_0":    {"1"},
+		"end_day_0":      {"31"},
+		"timeline_title": {"不应采用的组名"},
+	})
+	if err != nil {
+		t.Fatalf("POST update error = %v", err)
+	}
+	body, err = io.ReadAll(response.Body)
+	response.Body.Close()
+	if err != nil {
+		t.Fatalf("reading update response: %v", err)
+	}
+	if response.StatusCode != http.StatusOK || response.Request.URL.Path != "/admin" {
+		t.Fatalf("update path = %q status = %d body = %s",
+			response.Request.URL.Path, response.StatusCode, body)
+	}
+
+	updated, err := persistence.TimelineByOwnerRevision(context.Background(), summaries[0].GroupID)
+	if err != nil {
+		t.Fatalf("TimelineByOwnerRevision() after update error = %v", err)
+	}
+	if updated.Title != "合并周期" {
+		t.Fatalf("group title changed from preview page: %q", updated.Title)
+	}
+	if len(updated.Segments) != 1 ||
+		updated.Segments[0].RevisionID != revisionID ||
+		updated.Segments[0].Title != "更新后的周期名" {
+		t.Fatalf("updated segments = %#v", updated.Segments)
+	}
+	schedule, err := persistence.ScheduleByRevisionID(context.Background(), revisionID)
+	if err != nil {
+		t.Fatalf("ScheduleByRevisionID() error = %v", err)
+	}
+	if schedule.Title != "更新后的周期名" || schedule.Entries[0].PostText != "北闸" {
+		t.Fatalf("updated schedule = %#v", schedule)
+	}
+}
+
 func newTestServer(
 	t *testing.T,
 ) (*httptest.Server, *store.Store, *http.Client) {

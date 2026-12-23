@@ -17,19 +17,8 @@
     <input type="hidden" name="timeline_id" value="{{.TimelineID}}">
     <input type="hidden" name="cycle_count" value="{{.CycleCount}}">
 
-    <div class="timeline-settings">
-      <div>
-        <label class="field-label" for="timeline-title">周期组名称</label>
-        <input
-          class="field-input"
-          id="timeline-title"
-          name="timeline_title"
-          value="{{.TimelineTitle}}"
-          maxlength="80"
-          {{if .IsUpdate}}readonly{{else}}required{{end}}
-        >
-      </div>
-      {{if not .IsUpdate}}
+    {{if not .IsUpdate}}
+    <div class="timeline-settings timeline-settings-single">
       <div>
         <label class="field-label" for="cycle-access-code">访问码</label>
         <div class="inline-field">
@@ -51,8 +40,8 @@
           >生成</button>
         </div>
       </div>
-      {{end}}
     </div>
+    {{end}}
 
     <section class="month-partition" data-month-partition data-month-days="{{.MonthDays}}">
       <header class="month-partition-heading">
@@ -93,7 +82,19 @@
         <header class="timeline-cycle-heading">
           <div>
             <p class="stage-context"><span data-cycle-label>周期 {{.Number}}</span> · <span data-card-range>{{.StartDay}}–{{.EndDay}}日</span></p>
-            <h2>{{.Title}}</h2>
+            <div class="cycle-title-field">
+              <label class="field-label" for="cycle-title-{{.Index}}">周期名称</label>
+              <input
+                class="field-input cycle-title-input"
+                id="cycle-title-{{.Index}}"
+                name="cycle_title_{{.Index}}"
+                value="{{.Title}}"
+                maxlength="80"
+                autocomplete="off"
+                required
+                data-cycle-title-input
+              >
+            </div>
             <p>{{.Timezone}} · {{.PhaseCount}} 项 · {{if .Existing}}已发布周期{{else}}待发布周期{{end}}</p>
           </div>
           <div class="timeline-cycle-tools">

@@ -295,6 +295,21 @@ func (s *Store) UpdateTimeline(
 				)
 			}
 			retained[current.RevisionID] = struct{}{}
+			current.Title = strings.TrimSpace(current.Title)
+			if _, err := tx.ExecContext(
+				ctx,
+				`UPDATE schedule_revisions
+				 SET title = ?, updated_at = ?
+				 WHERE id = ?`,
+				current.Title,
+				s.now().Unix(),
+				current.RevisionID,
+			); err != nil {
+				return domain.ScheduleTimeline{}, fmt.Errorf(
+					"updating cycle name: %w",
+					err,
+				)
+			}
 		} else {
 			inserted, insertErr := s.insertScheduleTx(ctx, tx, current)
 			if insertErr != nil {
@@ -388,6 +403,11 @@ func validateTimelinePlans(plans []domain.TimelineSegmentPlan, timezone string) 
 		)
 	}
 	segments := timelineSegmentsFromPlans(plans, nil)
+	for index, plan := range plans {
+		if strings.TrimSpace(plan.Schedule.Title) == "" {
+			return fmt.Errorf("cycle %d title is required", index+1)
+		}
+	}
 	return schedule.ValidateTimeline(domain.ScheduleTimeline{
 		Timezone: timezone,
 		Segments: segments,

@@ -821,7 +821,10 @@ func (s *Server) handleSchedulePublish(w http.ResponseWriter, r *http.Request) {
 	}
 
 	title := strings.TrimSpace(r.FormValue("timeline_title"))
-	if timelineID == 0 && (title == "" || utf8.RuneCountInString(title) > maximumCycleTitleLength) {
+	if title == "" {
+		title = "合并周期"
+	}
+	if timelineID == 0 && utf8.RuneCountInString(title) > maximumCycleTitleLength {
 		s.renderError(w, r, http.StatusUnprocessableEntity, "周期组名称必须为 1 到 80 个字符")
 		return
 	}
@@ -902,6 +905,20 @@ func (s *Server) handleSchedulePublish(w http.ResponseWriter, r *http.Request) {
 		if current.Timezone != timezone {
 			s.renderError(w, r, http.StatusUnprocessableEntity, "合并周期必须使用相同时区")
 			return
+		}
+
+		cycleTitle := strings.TrimSpace(r.FormValue(fmt.Sprintf("cycle_title_%d", index)))
+		if cycleTitle != "" {
+			if utf8.RuneCountInString(cycleTitle) > maximumCycleTitleLength {
+				s.renderError(
+					w,
+					r,
+					http.StatusUnprocessableEntity,
+					"周期名称必须为 1 到 80 个字符",
+				)
+				return
+			}
+			current.Title = cycleTitle
 		}
 
 		dayRange, rangeErr := parsePublishDayRange(r, index, defaultRanges[index])

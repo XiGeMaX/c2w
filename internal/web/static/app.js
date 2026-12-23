@@ -2481,7 +2481,7 @@
         card.querySelectorAll("[name]").forEach((field) => {
           field.name = field.name
             .replace(
-              /^(revision|share_token|start_day|end_day)_\d+$/,
+              /^(revision|share_token|start_day|end_day|cycle_title)_\d+$/,
               (_, prefix) => `${prefix}_${newIndex}`,
             )
             .replace(
@@ -2496,14 +2496,16 @@
             .replace(
               /^post-\d+-(\d+)$/,
               (_, entryIndex) => `post-${newIndex}-${entryIndex}`,
-            );
+            )
+            .replace(/^cycle-title-\d+$/, `cycle-title-${newIndex}`);
         });
         card.querySelectorAll("label[for]").forEach((label) => {
           label.htmlFor = label.htmlFor
             .replace(
               /^post-\d+-(\d+)$/,
               (_, entryIndex) => `post-${newIndex}-${entryIndex}`,
-            );
+            )
+            .replace(/^cycle-title-\d+$/, `cycle-title-${newIndex}`);
         });
       });
 
@@ -2793,6 +2795,32 @@
       window.addEventListener("pointermove", handlePartitionPointerMove);
       window.addEventListener("pointerup", finishPartitionDrag);
       window.addEventListener("pointercancel", finishPartitionDrag);
+      const partitionForm = partitionRoot.closest("form");
+      partitionForm?.addEventListener("input", (event) => {
+        if (!event.target.matches?.("[data-cycle-title-input]")) return;
+        refreshPartitionTitles();
+      });
+    }
+
+    function refreshPartitionTitles() {
+      if (!partitionRoot) return;
+      partitionCards.forEach((card, index) => {
+        const input = card.querySelector("[data-cycle-title-input]");
+        const title =
+          input?.value.trim() || card.dataset.cycleTitle || `周期 ${index + 1}`;
+        card.dataset.cycleTitle = title;
+        const block = partitionTrack?.querySelector(
+          `[data-partition-segment="${index}"] .partition-segment-title`,
+        );
+        if (block) block.textContent = title;
+        const legendItem = partitionLegend?.querySelectorAll(
+          "[data-partition-legend-item]",
+        )[index];
+        const legendTitle = legendItem?.querySelector("strong");
+        if (legendTitle) legendTitle.textContent = title;
+        const deleteButton = card.querySelector("[data-confirm-segment-delete]");
+        if (deleteButton) deleteButton.dataset.segmentTitle = title;
+      });
     }
 
     document.querySelectorAll("[data-remove-pending-cycle]").forEach((button) => {
